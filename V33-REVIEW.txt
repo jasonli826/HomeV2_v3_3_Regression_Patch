@@ -1,0 +1,77 @@
+HomeV2 Search Comparison POC v3.3 — second review and regression patch
+====================================================================
+This is a cumulative SOURCE OVERLAY for v3.0/v3.1/v3.2, not a standalone
+solution. The existing Settings.cs (including your approved local certificate
+exception), SQL connection, school/user IDs and Azure index schema are preserved.
+Do not delete/recreate/reseed the index for this patch. Engine A remains the
+existing stored-procedure baseline; no SQL database schema or SP changes.
+
+INSTALL — run in your existing solution PowerShell window
+1. Stop serve using Ctrl+C; retain your current PowerShell environment.
+2. Back up src and tests to a separate folder (see commands in chat).
+3. Expand this ZIP into the solution directory with -Force.
+4. Run: & .\Test-V33.ps1 -Live
+   Builds the solution, runs offline C# tests, verifies existing index/corpus,
+   then runs nine read-only comparisons. It NEVER calls setup/seed/delete.
+   If token expired, refresh your approved Azure Entra token and rerun.
+5. If tests pass, locate the host and run serve, then refresh browser Ctrl+F5.
+   Stop and investigate on any FAIL, exception or INCONCLUSIVE result.
+
+ADDITIONAL FIXES VS V3.2
+- CSV now records request filters, grade intent, eligible scope, corpus size,
+  strategy, engine/total/guard timings and timestamp, not only counts.
+- Browser validates A/B/C response completeness, request/response criteria,
+  duplicate/missing metadata and hits, and finite nonnegative timings. Failed
+  or missing engines cannot be exported as successful evidence. Diagnostics
+  for partial engine failures remain visible.
+- Malformed explicit grade instructions (e.g. grade grade 7, maths grade,
+  grade 4e) now reject. A lone grade marker is treated as incomplete syntax.
+- Native fuzzy search remains one-edit and zero-normal-hit only. A known
+  correctly spelled math/science subject does not use fuzzy fallback; suspected
+  subject typo routing is restricted to queries with grade intent. Generic
+  fuzzy title queries without grade intent retain the normal text fields.
+  This heuristic can still misinterpret legitimate one-edit words with grade
+  intent; it is a POC design boundary, not a full spelling dictionary.
+- C# contracts add malformed grade, fuzzy routing and authorized-but-wrong-grade
+  hit rejection checks. All previous seven-example regressions retained.
+- Test-V33.ps1 adds a nonempty science 6 positive control, checks both typo and
+  transposition recover the same Azure ID set, and checks native fuzzy strategy.
+  Equal zero counts are INCONCLUSIVE, not evidence of fuzzy success. Exact
+  recovery without observed fuzzy execution is also INCONCLUSIVE. This is a
+  strict demo acceptance criterion, not a general guarantee that any two
+  fuzzy queries must return identical hits.
+
+OPTIONAL INDEPENDENT BUSINESS ACCEPTANCE
+Test-V33.ps1 -Live -ExpectedIdsPath .\approved-expected-ids.json
+The JSON file is an array of objects with Query, Engine (A/B/C), ExpectedIds
+(array of canonical resource GUID strings; [] means independently confirmed
+zero expected results). Example format ONLY, not ground truth:
+  [{"Query":"zzzzxyz","Engine":"C","ExpectedIds":[]}]
+Use IDs labelled by an authorized business reviewer independently of the
+engine output. Only labelled cases can be scored for exact-set relevance.
+No actual account or resource IDs are included in this patch.
+
+EVIDENCE FROM SECOND REVIEW
+- Original v3.2 Chromium mocked-HTTP browser tests: PASS.
+- Expanded regression on original v3.2: FAIL reproduced (CSV omitted filters).
+- Expanded browser suite after fixes: PASS (including seven buttons, filters,
+  complete CSV, stale results, invalid/rejected requests, partial and missing
+  engine responses, duplicate hits, mismatched filters, mobile and downloads).
+- Node JavaScript syntax check: PASS.
+- Five project files target net47/C# 7.3, project references resolve.
+- Settings.cs, index schema, SchoolLibrary.cs, metadata SQL unchanged vs v3.2.
+- Archive integrity / clean overlay installation checked.
+- C# compilation, C# regression execution, PowerShell runner execution and
+  live SQL/Azure calls NOT performed here: compiler/Windows PowerShell and
+  staging credentials/network unavailable. Browser responses are test doubles.
+
+REMAINING LIMITATIONS
+No zero-defect claim. The 89-document actual catalog and independently expected
+IDs are unavailable here. If grade 7, edition or abbreviation resources are
+missing, zero results can be correct. Full original #153 requirements, US special
+grade inclusion rules, cross-curriculum labels (no guessed Secondary 1 mapping),
+General/title inference, ordinal variants, broader language support, automatic
+index sync and production-scale load/performance are not certified. Shared
+scope verification is not transactional production authorization. Use approved
+least-privilege staging credentials; local sa and the certificate exception
+are not production defaults. Do not weaken the scope or index consistency checks.
