@@ -61,8 +61,8 @@ namespace HomeV2.Search.Application
             return ExplicitLevels(label).Contains(requested, StringComparer.Ordinal);
         }
 
-        // Only standalone level words or compact valid local year labels count.
-        // Curriculum/subject/keywords/order codes do not determine school level.
+        // Recognize standalone level words or compact valid local year labels.
+        // Curriculum and subject text do not determine school level.
         private static readonly Regex PrimaryLevelText = new Regex(
             @"(?<![a-z0-9])(?:primary|pri)(?:\s*[1-6])?(?![a-z0-9])",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
@@ -70,51 +70,138 @@ namespace HomeV2.Search.Application
             @"(?<![a-z0-9])(?:secondary|sec)(?:\s*[1-5])?(?![a-z0-9])",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-        /// <summary>Uses authoritative local grade labels before descriptive level evidence.
-        /// Generic Grade N is never converted to a local Primary/Secondary year.
-        /// For unclassified resources, require unambiguous explicit title/series evidence.</summary>
+        // Legacy compact order codes: require the ENTIRE value to match a known shape.
+        // The numeric suffix is not used to infer a grade or grant access.
+        private static readonly Regex CompactOrderCode = new Regex(
+            @"^(?<level>primary|pri|secondary|sec)(?:mathematics|maths|math|science)(?<book>textbooks?|tb|workbooks?|wb)(?:[1-9]|1[0-3])$",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        // A leading explicit Grade N with a descriptive alphabetic suffix is catalog evidence.
+        // Exclude additional grade markers, conjunctions/ranges and numbers in the suffix.
+        private static readonly Regex GradeTitlePrefix = new Regex(
+            @"^grade\s+([1-9]|1[0-3])\s+(?!(?:and|or|to|through|grade|grades)\b)(?:[a-z]+(?:[ -]+[a-z]+)*)$",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        private static string[] CatalogTitleGrades(string value)
+        {
+            string label = (value ?? "").Trim();
+            var exact = GradeNumbers(label).Concat(QualifiedGrades(label)).Distinct().ToArray();
+            if (exact.Length > 0) return exact;
+            var prefix = GradeTitlePrefix.Match(label);
+            if (!prefix.Success || Regex.IsMatch(label.Substring(prefix.Groups[1].Index + prefix.Groups[1].Length),
+                @"\b(?:grades?|primary|secondary|pri|sec)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+                return new string[0];
+            return new[] { prefix.Groups[1].Value };
+        }
+
+        private static Match[] CompactCodes(Resource resource)
+        {
+            return resource.Fields["orderno"].Select(v => CompactOrderCode.Match((v ?? "").Trim()))
+                .Where(m => m.Success).ToArray();
+        }
+
+        /// <summary>Audience labels are not educational grade labels.</summary>
+        private static bool IsAudienceOrUnclassified(string value)
+        {
+            string label = (value ?? "").Trim();
+            return label.Length == 0 || String.Equals(label, "General", StringComparison.OrdinalIgnoreCase) ||
+                String.Equals(label, "Teachers Only", StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>Uses local grade labels first; otherwise requires explicit, non-conflicting level evidence.
+        /// Delimited order numbers and display labels are catalog evidence, not entitlement grants.</summary>
         public static bool MatchesLevel(Resource resource, string requested)
         {
             if (String.IsNullOrEmpty(requested)) return true;
             if (requested != "primary" && requested != "secondary") return false;
-            var levels = resource.Fields["grade"].SelectMany(ExplicitLevels).Distinct().ToArray();
-            if (levels.Length > 0) return levels.Contains(requested, StringComparer.Ordinal);
-            // Unknown populated grade labels are not interpreted as a level. Generic Grade N,
-            // General and untagged resources can use explicit descriptive evidence only.
             var grades = resource.Fields["grade"];
-            if (grades.Any(g => !String.IsNullOrWhiteSpace(g) &&
-                !String.Equals(g.Trim(), "General", StringComparison.OrdinalIgnoreCase) &&
-                GradeNumbers(g).Length == 0)) return false;
+            var levels = grades.SelectMany(ExplicitLevels).Distinct().ToArray();
+            if (levels.Length > 0) return levels.Contains(requested, StringComparer.Ordinal);
+            if (grades.Any(g => !IsAudienceOrUnclassified(g) && GradeNumbers(g).Length == 0)) return false;
+            // Curriculum/subject text alone is insufficient. Audience-only records may use explicit keyword evidence.
             var descriptions = resource.Fields["title"].Concat(resource.Fields["home_title"])
-                .Concat(resource.Fields["series"]).ToArray();
-            bool primary = descriptions.Any(v => PrimaryLevelText.IsMatch(v));
-            bool secondary = descriptions.Any(v => SecondaryLevelText.IsMatch(v));
+                .Concat(resource.Fields["series"]).Concat(resource.Fields["display"])
+                .Concat(resource.Fields["orderno"]).ToArray();
+            if (grades.All(IsAudienceOrUnclassified))
+                descriptions = descriptions.Concat(resource.Fields["keywords"]).ToArray();
+            var codes = CompactCodes(resource);
+            bool primary = descriptions.Any(v => PrimaryLevelText.IsMatch(v)) ||
+                codes.Any(m => m.Groups["level"].Value.StartsWith("pri", StringComparison.OrdinalIgnoreCase));
+            bool secondary = descriptions.Any(v => SecondaryLevelText.IsMatch(v)) ||
+                codes.Any(m => m.Groups["level"].Value.StartsWith("sec", StringComparison.OrdinalIgnoreCase));
             return requested == "primary" ? primary && !secondary : secondary && !primary;
         }
 
-        /// <summary>Checks whether a label can be interpreted without guessing a mapping.</summary>
         public static bool IsRecognizedGradeLabel(string value)
         {
             return GradeNumbers(value).Length > 0 || QualifiedGrades(value).Length > 0;
         }
 
-        /// <summary>Compares a requested grade with an explicit catalog label.</summary>
         public static bool MatchesGradeLabel(string value, string requested)
         {
             return GradeNumbers(value).Contains(requested) || QualifiedGrades(value).Contains(requested);
         }
 
-        /// <summary>Uses structured grades first; only General or untagged resources may use explicit grade-only titles.</summary>
+        /// <summary>Only reject a dropdown conflict when the labels share a grade namespace.</summary>
+        public static bool ConflictsWithGradeLabel(string value, string requested)
+        {
+            if (MatchesGradeLabel(value, requested)) return false;
+            if (requested.IndexOf(' ') >= 0)
+                return QualifiedGrades(value).Length > 0;
+            return GradeNumbers(value).Length > 0;
+        }
+
+        /// <summary>Preserve authoritative same-namespace grades. Explicit catalog Grade N titles may
+        /// bridge distinct Secondary local-year labels or audience labels, without a global mapping.</summary>
         public static bool MatchesGrade(Resource resource, string requested)
         {
             if (String.IsNullOrEmpty(requested)) return true;
             var grades = resource.Fields["grade"];
             if (grades.Any(g => MatchesGradeLabel(g, requested))) return true;
-            // Do not override populated grade metadata with title numbers or unapproved mappings.
-            if (grades.Any(g => !String.IsNullOrWhiteSpace(g) && !String.Equals(g.Trim(), "General", StringComparison.OrdinalIgnoreCase))) return false;
+            if (grades.Any(g => ConflictsWithGradeLabel(g, requested))) return false;
+            bool qualified = requested.IndexOf(' ') >= 0;
+            // Only audience/unclassified or explicitly recognized Secondary local labels
+            // may use a generic catalog grade title. Unknown labels remain conservative.
+            if (grades.Any(g => !IsAudienceOrUnclassified(g) &&
+                (qualified || !MatchesLevelLabel(g, "secondary") || QualifiedGrades(g).Length == 0))) return false;
             var titles = resource.Fields["title"].Concat(resource.Fields["home_title"])
-                .Where(IsRecognizedGradeLabel).ToArray();
-            return titles.Length > 0 && titles.All(g => MatchesGradeLabel(g, requested));
+                .Select(CatalogTitleGrades).Where(g => g.Length > 0).ToArray();
+            return titles.Length > 0 && titles.All(g => g.Contains(requested, StringComparer.Ordinal));
+        }
+
+        /// <summary>Only explicit textbook/workbook concepts are resolved against catalog evidence.</summary>
+        public static bool IsBookType(string token)
+        {
+            return token == "tb" || token == "textbook" || token == "textbooks" ||
+                token == "wb" || token == "workbook" || token == "workbooks";
+        }
+
+        /// <summary>Match whole alias tokens or a complete recognized compact order code, not arbitrary substrings.</summary>
+        public static bool MatchesBookTypes(Resource resource, SearchPlan plan)
+        {
+            var fields = new[] { "title", "home_title", "display", "orderno", "type", "keywords", "series" };
+            foreach (string token in plan.Tokens.Where(IsBookType))
+            {
+                var alternatives = QueryParser.Expand(token);
+                var pattern = new Regex("(?<![a-z0-9])(?:" + String.Join("|", alternatives.Select(t =>
+                    String.Join(@"[\s_-]+", t.Split(' ').Select(Regex.Escape)))) + ")(?![a-z0-9])",
+                    RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+                bool matches = fields.Any(f => resource.Fields[f].Any(v => pattern.IsMatch(v)));
+                if (!matches)
+                    matches = CompactCodes(resource).Any(m => alternatives.Contains(m.Groups["book"].Value.ToLowerInvariant(), StringComparer.Ordinal));
+                if (!matches) return false;
+            }
+            return true;
+        }
+
+        /// <summary>After book concepts have been enforced by CandidateIds, omit redundant native
+        /// alias clauses. This avoids analyzer differences for delimited legacy order numbers.</summary>
+        public static SearchPlan NativePlan(SearchPlan plan)
+        {
+            var tokens = plan.Tokens.Where(t => !IsBookType(t)).ToArray();
+            return new SearchPlan { Tokens = tokens, Alternatives = tokens.Select(QueryParser.Expand).ToArray(),
+                Filters = plan.Filters, RequestedGrade = plan.RequestedGrade, RequestedLevel = plan.RequestedLevel,
+                CandidateCount = plan.CandidateCount, Invalid = plan.Invalid, Note = plan.Note };
         }
 
         /// <summary>Known subject keywords must match subject metadata, not a curriculum or unrelated code.</summary>
@@ -142,7 +229,7 @@ namespace HomeV2.Search.Application
         public static string[] CandidateIds(IEnumerable<Resource> corpus, SearchPlan plan)
         {
             if (plan.Invalid) return new string[0];
-            return corpus.Where(r => Metadata.Matches(r, plan.Filters) && MatchesGrade(r, plan.RequestedGrade) && MatchesLevel(r, plan.RequestedLevel) && MatchesSubject(r, plan))
+            return corpus.Where(r => Metadata.Matches(r, plan.Filters) && MatchesGrade(r, plan.RequestedGrade) && MatchesLevel(r, plan.RequestedLevel) && MatchesSubject(r, plan) && MatchesBookTypes(r, plan))
                 .Select(r => r.Id).Distinct(StringComparer.Ordinal).OrderBy(id => id, StringComparer.Ordinal).ToArray();
         }
 
@@ -154,15 +241,17 @@ namespace HomeV2.Search.Application
             var graded = filtered.Where(r => MatchesGrade(r, plan.RequestedGrade)).ToArray();
             var leveled = graded.Where(r => MatchesLevel(r, plan.RequestedLevel)).ToArray();
             var scoped = leveled.Where(r => MatchesSubject(r, plan)).ToArray();
-            var patterns = plan.Alternatives.Select(group => new Regex(
+            var typed = scoped.Where(r => MatchesBookTypes(r, plan)).ToArray();
+            var native = NativePlan(plan);
+            var patterns = native.Alternatives.Select(group => new Regex(
                 "(?<![a-z0-9])(?:" + String.Join("|", group.Select(Regex.Escape)) + ")(?![a-z0-9])",
                 RegexOptions.CultureInvariant)).ToArray();
-            var matches = scoped.Select(r => patterns.Select(pattern => Metadata.Fields.Any(f =>
+            var matches = typed.Select(r => patterns.Select(pattern => Metadata.Fields.Any(f =>
                 r.Fields[f].Any(v => pattern.IsMatch(v.ToLowerInvariant())))).ToArray()).ToArray();
-            string groups = String.Join("; ", plan.Alternatives.Select((g, i) =>
+            string groups = String.Join("; ", native.Alternatives.Select((g, i) =>
                 "(" + String.Join(" OR ", g) + ")=" + matches.Count(m => m[i])));
             return "Zero-hit diagnostic (authorized metadata, approximate text matching): filters=" + filtered.Length +
-                ", grade=" + graded.Length + ", level=" + leveled.Length + ", subject=" + scoped.Length + ", all text groups=" +
+                ", grade=" + graded.Length + ", level=" + leveled.Length + ", subject=" + scoped.Length + ", book type=" + typed.Length + ", all text groups=" +
                 matches.Count(m => m.All(v => v)) + (groups.Length == 0 ? "" : "; " + groups);
         }
 

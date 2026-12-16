@@ -13,8 +13,8 @@ namespace HomeV2.Search.Application
         private static readonly string[][] Synonyms = {
             new[] { "math", "maths", "mathematics" },
             new[] { "pri", "primary" }, new[] { "sec", "secondary" },
-            new[] { "tb", "textbook", "text book", "text-book" },
-            new[] { "wb", "workbook", "work book", "work-book" }
+            new[] { "tb", "textbook", "textbooks", "text book", "text books", "text-book", "text-books" },
+            new[] { "wb", "workbook", "workbooks", "work book", "work books", "work-book", "work-books" }
         };
 
         /// <summary>Returns the same explicit synonym alternatives for the SQL and Azure strategies.</summary>
@@ -59,8 +59,8 @@ namespace HomeV2.Search.Application
                     ? compact : m.Value;
             }, RegexOptions.CultureInvariant);
             // Treat the multiword spelling as one concept, not two required terms.
-            normalized = Regex.Replace(normalized, @"\btext[\s-]+book\b", "tb", RegexOptions.CultureInvariant);
-            normalized = Regex.Replace(normalized, @"\bwork[\s-]+book\b", "wb", RegexOptions.CultureInvariant);
+            normalized = Regex.Replace(normalized, @"\btext[\s-]+books?\b", "tb", RegexOptions.CultureInvariant);
+            normalized = Regex.Replace(normalized, @"\bwork[\s-]+books?\b", "wb", RegexOptions.CultureInvariant);
             normalized = Regex.Replace(normalized, @"\b(sec(?:ondary)?|pri(?:mary)?)([1-9]|1[0-3])\b", "$1 $2", RegexOptions.CultureInvariant);
             var tokens = Regex.Matches(normalized, "[a-z0-9]+").Cast<Match>().Select(m => m.Value).ToList();
             if (tokens.Count == 0 || tokens.Count > 12 || tokens.Any(t => t.Length > 50))
@@ -99,11 +99,10 @@ namespace HomeV2.Search.Application
                 else if (levels.Length == 1 && years.Length > 1)
                     return Reject(plan, "Conflicting school-level or year criteria.");
             }
-            // A standalone grade at either edge is grade intent for this education POC.
+            // A standalone grade at any position is grade intent for this education POC.
             // Alphanumeric edition tokens (4e) and years (2016) are not grades.
             for (int i = tokens.Count - 1; i >= 0; i--)
             {
-                if (i != 0 && i != tokens.Count - 1) continue;
                 if (!IsGrade(tokens[i])) continue;
                 requested.Add(CanonicalGrade(tokens[i]));
                 tokens.RemoveAt(i);
@@ -116,11 +115,10 @@ namespace HomeV2.Search.Application
                 string explicitGrade;
                 if (filters.TryGetValue("grade", out explicitGrade))
                 {
-                    if (SearchScope.IsRecognizedGradeLabel(explicitGrade) &&
-                        !SearchScope.MatchesGradeLabel(explicitGrade, plan.RequestedGrade))
+                    if (SearchScope.ConflictsWithGradeLabel(explicitGrade, plan.RequestedGrade))
                         return Reject(plan, "Conflicting grade criteria.");
                 }
-                plan.Note = "Grade intent: " + plan.RequestedGrade + "; structured grade first, explicit grade-only title for General/untagged resources.";
+                plan.Note = "Grade intent: " + plan.RequestedGrade + "; structured grade first; explicit catalog grade title for compatible local/audience labels.";
             }
             // Level is now enforced through the authorized candidate IDs. Requiring a
             // second literal word match would drop compact labels such as Sec1.
