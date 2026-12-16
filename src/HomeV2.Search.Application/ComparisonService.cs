@@ -9,7 +9,7 @@ namespace HomeV2.Search.Application
     /// <summary>Orchestrates three real engines and rejects results if the approved scope changes.</summary>
     public sealed class ComparisonService
     {
-        public const int MaximumResources = 1000;
+        public const int MaximumResources = 5000;
         private readonly ISchoolLibrary sql;
         private readonly ICloudSearch cloud;
         private readonly Resource[] corpus;
@@ -30,7 +30,7 @@ namespace HomeV2.Search.Application
         {
             var ids = sql.SearchCurrent("").Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal).ToArray();
             if (ids.Length == 0 || ids.Length > MaximumResources)
-                throw new InvalidOperationException("Choose an approved test account with 1–1000 entitled main channels.");
+                throw new InvalidOperationException("Approved scope contains " + ids.Length + " main channels; expected 1–" + MaximumResources + ".");
             var resources = sql.ReadMetadata(ids);
             if (!resources.Select(r => r.Id).OrderBy(x => x, StringComparer.Ordinal).SequenceEqual(ids, StringComparer.Ordinal))
                 throw new InvalidOperationException("Metadata does not cover the exact approved channel scope.");
@@ -73,6 +73,9 @@ namespace HomeV2.Search.Application
             int start = sequence++ % engines.Length;
             var outcomes = engines.Skip(start).Concat(engines.Take(start))
                 .Select(e => Run(e, request, plan, explicitFilters, candidates)).OrderBy(x => x.Engine).ToArray();
+            // Explain empty enhanced results without extra SQL/Azure requests or relaxing the scope.
+            if (!plan.Invalid && outcomes.Any(o => o.Engine != "A" && o.Error == null && o.Hits != null && o.Hits.Length == 0))
+                plan.Note = String.Join(" | ", new[] { plan.Note, SearchScope.ExplainNoHits(corpus, plan) }.Where(n => !String.IsNullOrEmpty(n)));
             scopeTimer.Start();
             cloud.Verify(corpus);
             CheckScope(); // Re-read SQL before releasing IDs or metadata, even after an engine error.
