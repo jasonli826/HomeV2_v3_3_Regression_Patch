@@ -1,0 +1,89 @@
+Search accuracy test cases
+Group A — Basic keyword search
+Test ID	Search keyword	Expected result
+TC01	maths	Relevant Mathematics resources
+TC02	science	Relevant Science resources
+TC03	textbook	Textbooks
+TC04	workbook	Workbooks
+TC05	my pals	My Pals series resources
+Group B — Synonyms and abbreviations
+This is the highest-priority group because of the defect you reported.
+Test ID	Search keyword	Expected result
+TC06	math	Mathematics resources
+TC07	mathematics	Equivalent results to maths
+TC08	pri maths	Primary Mathematics only
+TC09	primary maths	Equivalent results to TC08
+TC10	sec maths	Secondary Mathematics only
+TC11	secondary maths	Equivalent results to TC10
+TC12	tb	Textbooks
+TC13	text book	Equivalent results to textbook
+TC14	wb	Workbooks
+TC15	auto marking WB	Auto-marking workbooks
+TC16	sec maths tb	Secondary Mathematics textbooks
+TC17	secondary mathematics textbook	Equivalent results to TC16
+Group C — Grade and school-level search
+Test ID	Search keyword	Expected result
+TC18	grade 6	Grade 6 resources
+TC19	6	Grade 6 resources
+TC20	science 6	Grade 6 Science
+TC21	science grade 6	Equivalent results to TC20
+TC22	maths grade 7	Grade 7 Mathematics
+TC23	TB grade 8	Grade 8 textbooks
+TC24	sec maths tb 1	Secondary 1 Mathematics textbooks
+TC25	secondary 1 mathematics textbook	Equivalent results to TC24
+TC26	sec1 maths tb	Equivalent results to TC24
+TC27	pri maths tb 1	Primary 1 Mathematics textbooks
+TC28	maths grade 10	Grade 10 Mathematics
+TC29	sec maths tb 2	Secondary 2 Mathematics textbooks
+Group D — Flexible keyword order
+Test ID	Search keyword	Expected result
+TC30	math primary	Primary Mathematics
+TC31	primary math	Equivalent results to TC30
+TC32	grade 7 maths	Equivalent results to TC22
+TC33	maths tb sec 1	Equivalent results to TC24
+TC34	maths 1 tb sec	Equivalent results to TC24
+TC35	pals science	My Pals Science resources
+TC36	my pals math	My Pals Mathematics resources
+Group E — Spelling tolerance
+Test ID	Search keyword	Expected result
+TC37	scince	Relevant Science resources
+TC38	mathe	Relevant Mathematics resources
+TC39	scinece	Relevant Science resources
+TC40	scince 6	Grade 6 Science resources
+Group F — Edition and alphanumeric matching
+Test ID	Search keyword	Expected result
+TC41	4e	Fourth edition resources
+TC42	4th edition	Relevant fourth edition resources
+TC43	3rd edition	Third edition resources
+TC44	maths 4e	Fourth edition Mathematics resources
+TC45	pupil book 1a	Relevant Pupil Book 1A resources
+Group G — US grade-specific requirements
+Use an approved US school test account for this group.
+Test ID	Search keyword	Expected result
+TC46	K	Kindergarten resources
+TC47	kindergarten	Equivalent results to TC46
+TC48	1	Grade 1 resources
+TC49	2	Grade 2 resources
+TC50	3	Grade 3 resources
+TC51	4	Grade 4 resources
+TC52	5	Grade 5 resources
+For K–3, verify that applicable and authorized Transition Guide and PMTSS resources are included according to the approved business rules. Unrelated grades must be excluded.
+Group H — Negative and boundary testing
+Test ID	Search keyword	Expected result
+TC53	xyzabcdef	No results
+TC54	primary secondary maths	Conflicting criteria handled correctly
+TC55	grade 999	No unrelated results
+TC56	grade 1 maths	Grade 1 Mathematics, not Grade 10 or 11
+TC57	maths	Equivalent results to maths
+TC58	MATHS	Equivalent results to maths
+TC59	Empty keyword	Controlled validation or documented empty-search behaviour
+TC60	@#$%	Controlled validation, no application crash
+Group I — Keyword search with dropdown filters
+Test this group after completing independent keyword search.
+Test ID	Keyword	Selected filter	Expected result
+TC61	maths	Grade 7	Grade 7 Mathematics
+TC62	textbook	Mathematics	Mathematics textbooks
+TC63	sec maths	Primary 1	No conflicting results
+TC64	science	Grade 6	Grade 6 Science
+TC65	maths	Workbook	Mathematics workbooks
+TC66	Empty	Subject: Mathematics	Mathematics resources through filter-only search
