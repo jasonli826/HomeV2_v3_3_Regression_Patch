@@ -244,7 +244,7 @@ namespace HomeV2.Search.Application
             var typed = scoped.Where(r => MatchesBookTypes(r, plan)).ToArray();
             var native = NativePlan(plan);
             var patterns = native.Alternatives.Select(group => new Regex(
-                "(?<![a-z0-9])(?:" + String.Join("|", group.Select(Regex.Escape)) + ")(?![a-z0-9])",
+                "(?<![a-z0-9])(?:" + String.Join("|", group.Select(DiagnosticAliasPattern)) + ")(?![a-z0-9])",
                 RegexOptions.CultureInvariant)).ToArray();
             var matches = typed.Select(r => patterns.Select(pattern => Metadata.Fields.Any(f =>
                 r.Fields[f].Any(v => pattern.IsMatch(v.ToLowerInvariant())))).ToArray()).ToArray();
@@ -253,6 +253,14 @@ namespace HomeV2.Search.Application
             return "Zero-hit diagnostic (authorized metadata, approximate text matching): filters=" + filtered.Length +
                 ", grade=" + graded.Length + ", level=" + leveled.Length + ", subject=" + scoped.Length + ", book type=" + typed.Length + ", all text groups=" +
                 matches.Count(m => m.All(v => v)) + (groups.Length == 0 ? "" : "; " + groups);
+        }
+
+        /// <summary>Approximates the SQL search-only normalization for My Pals phrase aliases.</summary>
+        private static string DiagnosticAliasPattern(string alias)
+        {
+            if (alias == "my pals" || alias == "my pals are here")
+                return String.Join(@"[ ,\-\x01]+", alias.Split(' ').Select(Regex.Escape));
+            return Regex.Escape(alias);
         }
 
         /// <summary>Indicates an explicitly recognized subject token, not a guessed spelling.</summary>

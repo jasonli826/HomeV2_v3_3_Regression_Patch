@@ -14,7 +14,8 @@ namespace HomeV2.Search.Application
             new[] { "math", "maths", "mathematics" },
             new[] { "pri", "primary" }, new[] { "sec", "secondary" },
             new[] { "tb", "textbook", "textbooks", "text book", "text books", "text-book", "text-books" },
-            new[] { "wb", "workbook", "workbooks", "work book", "work books", "work-book", "work-books" }
+            new[] { "wb", "workbook", "workbooks", "work book", "work books", "work-book", "work-books" },
+            new[] { "mpah", "my pals", "my pals are here" }
         };
 
         /// <summary>Returns the same explicit synonym alternatives for the SQL and Azure strategies.</summary>
@@ -28,6 +29,8 @@ namespace HomeV2.Search.Application
                     value % 10 == 1 ? "st" : value % 10 == 2 ? "nd" : value % 10 == 3 ? "rd" : "th";
                 return new[] { token, n + suffix + " edition" };
             }
+            // Retain the standalone short search used in the stakeholder matrix.
+            if (token == "pals") return new[] { "pals" }.Concat(Expand("mpah")).ToArray();
             return Synonyms.FirstOrDefault(g => g.Contains(token)) ?? new[] { token };
         }
 
@@ -58,6 +61,9 @@ namespace HomeV2.Search.Application
                 return Expand(compact).Contains(m.Groups[1].Value + m.Groups[2].Value + " edition")
                     ? compact : m.Value;
             }, RegexOptions.CultureInvariant);
+            // Recognize adjacent series words in either short-name order, using the same ASCII
+            // delimiters as the lexer. Do not merge separated words or expand ordinary "my".
+            normalized = Regex.Replace(normalized, @"(?<![a-z0-9])(?:my[^a-z0-9]+pals(?:[^a-z0-9]+are[^a-z0-9]+here)?|pals[^a-z0-9]+my)(?![a-z0-9])", "mpah", RegexOptions.CultureInvariant);
             // Treat the multiword spelling as one concept, not two required terms.
             normalized = Regex.Replace(normalized, @"\btext[\s-]+books?\b", "tb", RegexOptions.CultureInvariant);
             normalized = Regex.Replace(normalized, @"\bwork[\s-]+books?\b", "wb", RegexOptions.CultureInvariant);
