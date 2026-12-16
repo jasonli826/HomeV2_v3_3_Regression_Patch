@@ -25,6 +25,8 @@ namespace HomeV2.Search.Domain
         public string[][] Alternatives { get; set; }
         public Dictionary<string, string> Filters { get; set; }
         public string RequestedGrade { get; set; }
+        /// <summary>Explicit school-level intent, independently of native text tokens.</summary>
+        public string RequestedLevel { get; set; }
         public int? CandidateCount { get; set; }
         public bool Invalid { get; set; }
         public string Note { get; set; }

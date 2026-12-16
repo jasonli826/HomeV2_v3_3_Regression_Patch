@@ -13,7 +13,8 @@ namespace HomeV2.Search.Application
         private static readonly string[][] Synonyms = {
             new[] { "math", "maths", "mathematics" },
             new[] { "pri", "primary" }, new[] { "sec", "secondary" },
-            new[] { "tb", "textbook" }
+            new[] { "tb", "textbook", "text book", "text-book" },
+            new[] { "wb", "workbook", "work book", "work-book" }
         };
 
         /// <summary>Returns the same explicit synonym alternatives for the SQL and Azure strategies.</summary>
@@ -57,10 +58,17 @@ namespace HomeV2.Search.Application
                 return Expand(compact).Contains(m.Groups[1].Value + m.Groups[2].Value + " edition")
                     ? compact : m.Value;
             }, RegexOptions.CultureInvariant);
+            // Treat the multiword spelling as one concept, not two required terms.
+            normalized = Regex.Replace(normalized, @"\btext[\s-]+book\b", "tb", RegexOptions.CultureInvariant);
+            normalized = Regex.Replace(normalized, @"\bwork[\s-]+book\b", "wb", RegexOptions.CultureInvariant);
+            normalized = Regex.Replace(normalized, @"\b(sec(?:ondary)?|pri(?:mary)?)([1-9]|1[0-3])\b", "$1 $2", RegexOptions.CultureInvariant);
             var tokens = Regex.Matches(normalized, "[a-z0-9]+").Cast<Match>().Select(m => m.Value).ToList();
             if (tokens.Count == 0 || tokens.Count > 12 || tokens.Any(t => t.Length > 50))
                 return Reject(plan, "Unsupported keyword or too many tokens.");
             var requested = new List<string>();
+            var levels = tokens.Select(Level).Where(l => l != null).Distinct().ToArray();
+            if (levels.Length > 1) return Reject(plan, "Conflicting school-level criteria.");
+            plan.RequestedLevel = levels.SingleOrDefault();
             // A grade marker is a structured instruction, not an unrestricted text term.
             // Validate before removing tokens so repeated/dangling markers cannot be hidden.
             for (int i = 0; i < tokens.Count; i++)
@@ -76,6 +84,20 @@ namespace HomeV2.Search.Application
                 if (marker != "grade" || !IsGrade(value)) continue;
                 requested.Add(CanonicalGrade(value));
                 tokens.RemoveRange(i, 2);
+            }
+            // Explicit grade N uses the existing generic grade semantics. Otherwise a level
+            // and local year (e.g. sec 1) are one qualified grade, in any word order.
+            // Never infer Secondary 1 = Grade 7 or any internal SQL grade ID.
+            if (requested.Count == 0)
+            {
+                var years = tokens.Where(IsGrade).Distinct().ToArray();
+                if (levels.Length == 1 && years.Length == 1 && IsLocalYear(levels[0], years[0]))
+                {
+                    requested.Add(levels[0] + " " + years[0]);
+                    tokens.RemoveAll(t => Level(t) == levels[0] || t == years[0]);
+                }
+                else if (levels.Length == 1 && years.Length > 1)
+                    return Reject(plan, "Conflicting school-level or year criteria.");
             }
             // A standalone grade at either edge is grade intent for this education POC.
             // Alphanumeric edition tokens (4e) and years (2016) are not grades.
@@ -94,15 +116,43 @@ namespace HomeV2.Search.Application
                 string explicitGrade;
                 if (filters.TryGetValue("grade", out explicitGrade))
                 {
-                    var numbers = SearchScope.GradeNumbers(explicitGrade);
-                    if (numbers.Length > 0 && !numbers.Contains(plan.RequestedGrade))
+                    if (SearchScope.IsRecognizedGradeLabel(explicitGrade) &&
+                        !SearchScope.MatchesGradeLabel(explicitGrade, plan.RequestedGrade))
                         return Reject(plan, "Conflicting grade criteria.");
                 }
                 plan.Note = "Grade intent: " + plan.RequestedGrade + "; structured grade first, explicit grade-only title for General/untagged resources.";
             }
+            // Level is now enforced through the authorized candidate IDs. Requiring a
+            // second literal word match would drop compact labels such as Sec1.
+            tokens.RemoveAll(t => Level(t) != null);
+            if (plan.RequestedLevel != null)
+            {
+                string explicitGrade;
+                if (filters.TryGetValue("grade", out explicitGrade) &&
+                    SearchScope.HasExplicitLevel(explicitGrade) &&
+                    !SearchScope.MatchesLevelLabel(explicitGrade, plan.RequestedLevel))
+                    return Reject(plan, "Conflicting school-level and grade filter criteria.");
+                string note = "School level: " + plan.RequestedLevel + "; structured grade labels first.";
+                plan.Note = String.IsNullOrEmpty(plan.Note) ? note : plan.Note + " " + note;
+            }
             plan.Tokens = tokens.Distinct(StringComparer.Ordinal).ToArray();
             plan.Alternatives = plan.Tokens.Select(Expand).ToArray();
             return plan;
+        }
+
+        /// <summary>Recognizes explicit school-level keywords.</summary>
+        private static string Level(string token)
+        {
+            if (token == "sec" || token == "secondary") return "secondary";
+            if (token == "pri" || token == "primary") return "primary";
+            return null;
+        }
+
+        /// <summary>Recognizes local year expressions without converting them to global grade numbers.</summary>
+        private static bool IsLocalYear(string level, string year)
+        {
+            int number;
+            return Int32.TryParse(year, out number) && number >= 1 && number <= (level == "primary" ? 6 : 5);
         }
 
         /// <summary>Recognizes only supported standalone grade tokens.</summary>

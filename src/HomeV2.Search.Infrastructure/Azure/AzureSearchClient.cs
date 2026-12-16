@@ -15,7 +15,7 @@ namespace HomeV2.Search.Infrastructure.Azure
     /// <summary>Dedicated Azure REST adapter. No DELETE, PUT, unrelated-index write, or implicit fallback.</summary>
     public sealed class AzureSearchClient : ICloudSearch
     {
-        private const string ApiVersion = "2025-09-01";
+        private const string ApiVersion = AzureSearchPaging.ApiVersion;
         private const string IndexPath = "/indexes('" + Settings.Index + "')";
         private const string SearchPath = IndexPath + "/docs/search.post.search";
         private const string WritePath = IndexPath + "/docs/search.index";
@@ -31,7 +31,7 @@ namespace HomeV2.Search.Infrastructure.Azure
         }
 
         /// <summary>Executes an allowlisted REST operation and sanitizes service errors.</summary>
-        private JObject Send(HttpMethod method, string path, JObject body = null, bool allowMissing = false)
+        private JObject Send(HttpMethod method, string path, JObject body = null, bool allowMissing = false, Uri continuation = null)
         {
             bool read = method == HttpMethod.Get && new[] { IndexPath, MapPath, "/servicestats" }.Contains(path);
             bool search = method == HttpMethod.Post && path == SearchPath;
@@ -42,7 +42,10 @@ namespace HomeV2.Search.Infrastructure.Azure
                     path == "/synonymmaps" && (string)body["name"] == Settings.Map || path == WritePath))
                     throw new InvalidOperationException("Unapproved Azure mutation.");
             }
-            using (var request = new HttpRequestMessage(method, Settings.Endpoint + path + "?api-version=" + ApiVersion))
+            if (continuation != null && !search) throw new InvalidOperationException("Only search can use a continuation URL.");
+            Uri uri = continuation == null ? new Uri(Settings.Endpoint + path + "?api-version=" + ApiVersion)
+                : AzureSearchPaging.ValidateContinuation(continuation.AbsoluteUri);
+            using (var request = new HttpRequestMessage(method, uri))
             {
                 request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
                 if (body != null) request.Content = new StringContent(body.ToString(Formatting.None), Encoding.UTF8, "application/json");
@@ -116,21 +119,20 @@ namespace HomeV2.Search.Infrastructure.Azure
         /// <summary>Reads every document from the dedicated bounded index for exact corpus verification.</summary>
         private Resource[] ReadCorpus()
         {
-            var response = Send(HttpMethod.Post, SearchPath, new JObject { ["search"] = "*", ["count"] = true,
-                ["top"] = ComparisonService.MaximumResources, ["orderby"] = "id asc", ["select"] = "id," + String.Join(",", Metadata.Fields) });
-            var rows = CompleteRows(response);
+            var body = new JObject { ["search"] = "*", ["count"] = true,
+                ["orderby"] = "id asc", ["select"] = "id," + String.Join(",", Metadata.Fields) };
+            var rows = CompleteRows(body, ComparisonService.MaximumResources, null, true);
             return rows.Select(r => new Resource { Id = Guid.Parse((string)r["id"]).ToString("D"),
                 Fields = Metadata.Fields.ToDictionary(f => f, f => ((JArray)r[f]).Values<string>().ToArray()) }).ToArray();
         }
 
-        /// <summary>Rejects partial/paginated responses rather than reporting misleading counts.</summary>
-        private static JArray CompleteRows(JObject response)
+        /// <summary>Collects all bounded pages before returning any results to the caller.</summary>
+        private JArray CompleteRows(JObject body, int maximum, ISet<string> allowed, bool showProgress = false)
         {
-            var rows = response["value"] as JArray;
-            long? count = (long?)response["@odata.count"];
-            if (rows == null || !count.HasValue || count.Value != rows.Count || response["@odata.nextLink"] != null || response["@search.nextPageParameters"] != null)
-                throw new InvalidOperationException("Azure result not complete; bounded comparison cannot proceed.");
-            return rows;
+            Action<int, int> progress = null;
+            if (showProgress) progress = (loaded, total) => Console.WriteLine("[Azure] Retrieved " + loaded + "/" + total + " documents.");
+            return AzureSearchPaging.ReadAll(body, maximum, allowed,
+                (uri, page) => Send(HttpMethod.Post, SearchPath, page, continuation: uri), progress);
         }
 
         /// <summary>Verifies exact metadata equivalence and schema before a live session starts.</summary>
@@ -165,6 +167,8 @@ namespace HomeV2.Search.Infrastructure.Azure
                 batch.Add(document); size += bytes + 1;
             }
             if (batch.Count > 0) batches.Add(batch);
+            int uploaded = 0;
+            int batchNumber = 0;
             foreach (var part in batches)
             {
                 var result = Send(HttpMethod.Post, WritePath, new JObject { ["value"] = part });
@@ -172,6 +176,8 @@ namespace HomeV2.Search.Infrastructure.Azure
                 if (statuses == null || statuses.Count != part.Count || statuses.Any(s => (bool?)s["status"] != true) ||
                     !statuses.Select(s => (string)s["key"]).OrderBy(x => x).SequenceEqual(part.Select(d => (string)d["id"]).OrderBy(x => x)))
                     throw new InvalidOperationException("Partial indexing failure. Inspect the dedicated index; do not overwrite or delete other resources.");
+                uploaded += part.Count;
+                Console.WriteLine("[Azure] Upload batch " + (++batchNumber) + "/" + batches.Count + ": " + uploaded + "/" + pending.Length + " acknowledged.");
             }
             Console.WriteLine("Submitted " + pending.Length + " new approved documents. Run verify after indexing becomes visible.");
         }
@@ -202,20 +208,21 @@ namespace HomeV2.Search.Infrastructure.Azure
             string text = plan.Alternatives.Length == 0 ? "*" : String.Join(" AND ", plan.Alternatives.Select(g => "(" + String.Join(" OR ", g.Select(t => "\"" + t + "\"")) + ")"));
             var body = new JObject { ["search"] = text, ["queryType"] = "full", ["searchMode"] = "all", ["filter"] = filter,
                 ["searchFields"] = String.Join(",", Metadata.Fields), ["scoringProfile"] = "library", ["select"] = "id",
-                ["top"] = ComparisonService.MaximumResources, ["count"] = true, ["orderby"] = "search.score() desc,id asc" };
+                ["count"] = true, ["orderby"] = "search.score() desc,id asc", ["scoringStatistics"] = "global" };
             string fuzzy = FuzzyQuery(plan);
             string fuzzyFields = FuzzySearchFields(plan);
             bool subjectTypo = fuzzyFields == "subject";
             // An unrelated exact occurrence in title/keywords must not suppress subject recovery.
             if (subjectTypo) body["searchFields"] = "subject";
-            var rows = CompleteRows(Send(HttpMethod.Post, SearchPath, body));
+            var allowed = new HashSet<string>(allowedIds, StringComparer.Ordinal);
+            var rows = CompleteRows(body, allowed.Count, allowed);
             string strategy = subjectTypo ? "Azure REST: exact subject check" : "Azure REST: BM25, explicit synonyms, exact filters";
             if (rows.Count == 0 && fuzzy != null)
             {
                 body["search"] = fuzzy;
                 // Known one-edit subject typos use the actual subject field; no fuzzy grade or code.
                 body["searchFields"] = fuzzyFields;
-                rows = CompleteRows(Send(HttpMethod.Post, SearchPath, body));
+                rows = CompleteRows(body, allowed.Count, allowed);
                 strategy = "Azure REST: controlled one-edit fuzzy fallback";
             }
             return new EngineResult { Strategy = strategy, Hits = rows.Select(r => new Hit { Id = Guid.Parse((string)r["id"]).ToString("D"), Score = (double?)r["@search.score"] }).ToArray() };
@@ -225,17 +232,18 @@ namespace HomeV2.Search.Infrastructure.Azure
         public static string FuzzyQuery(SearchPlan plan)
         {
             return !plan.Invalid && plan.Tokens.Length == 1 &&
+                plan.Alternatives.Length == 1 && plan.Alternatives[0].Length == 1 &&
                 !SearchScope.IsKnownSubject(plan.Tokens[0]) &&
                 System.Text.RegularExpressions.Regex.IsMatch(plan.Tokens[0], "^[a-z]{4,}$")
                 ? plan.Tokens[0] + "~1" : null;
         }
 
-        /// <summary>Uses subject-only recovery only for a probable subject typo with grade intent.
+        /// <summary>Uses subject-only recovery for a probable subject typo with grade or school-level intent.
         /// Other fuzzy queries retain the normal text fields; exact known subjects never fuzz.</summary>
         public static string FuzzySearchFields(SearchPlan plan)
         {
             if (FuzzyQuery(plan) == null) return null;
-            return !String.IsNullOrEmpty(plan.RequestedGrade) && SearchScope.IsPossibleSubjectTypo(plan.Tokens[0])
+            return (!String.IsNullOrEmpty(plan.RequestedGrade) || !String.IsNullOrEmpty(plan.RequestedLevel)) && SearchScope.IsPossibleSubjectTypo(plan.Tokens[0])
                 ? "subject" : "title,home_title,display,subject,series,keywords";
         }
 
