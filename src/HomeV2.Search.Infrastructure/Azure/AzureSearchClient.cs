@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text;
@@ -21,12 +22,12 @@ namespace HomeV2.Search.Infrastructure.Azure
         private const string WritePath = IndexPath + "/docs/search.index";
         private const string MapPath = "/synonymmaps('" + Settings.Map + "')";
         private readonly HttpClient http;
-        private readonly string token;
+        private readonly string initialToken;
 
         /// <summary>Initializes an HTTPS-only client with no automatic redirects.</summary>
         public AzureSearchClient(Settings settings)
         {
-            token = settings.Token;
+            initialToken = settings.Token;
             http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(45) };
         }
 
@@ -45,18 +46,40 @@ namespace HomeV2.Search.Infrastructure.Azure
             if (continuation != null && !search) throw new InvalidOperationException("Only search can use a continuation URL.");
             Uri uri = continuation == null ? new Uri(Settings.Endpoint + path + "?api-version=" + ApiVersion)
                 : AzureSearchPaging.ValidateContinuation(continuation.AbsoluteUri);
-            using (var request = new HttpRequestMessage(method, uri))
+            // Retry a rejected token once for safe GET/search operations only.
+            for (int attempt = 0; attempt < 2; attempt++)
             {
-                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-                if (body != null) request.Content = new StringContent(body.ToString(Formatting.None), Encoding.UTF8, "application/json");
-                using (var response = http.SendAsync(request).GetAwaiter().GetResult())
+                bool renewal = !String.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("POC_AZURE_CLI_PATH")) &&
+                    !String.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("POC_AZURE_SUBSCRIPTION_ID"));
+                string accessToken = renewal ? AzureSearchTokenProvider.GetToken(initialToken) : initialToken;
+                using (var request = new HttpRequestMessage(method, uri))
                 {
-                    if (allowMissing && (int)response.StatusCode == 404) return null;
-                    if (!response.IsSuccessStatusCode) throw new InvalidOperationException("Azure HTTP " + (int)response.StatusCode + " at " + path + ". Verify token, quota, schema and permissions; no automatic retry.");
-                    string content = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
-                    return String.IsNullOrWhiteSpace(content) ? new JObject() : JObject.Parse(content);
+                    request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+                    if (body != null) request.Content = new StringContent(body.ToString(Formatting.None), Encoding.UTF8, "application/json");
+                    using (var response = http.SendAsync(request).GetAwaiter().GetResult())
+                    {
+                        if (response.StatusCode == HttpStatusCode.Unauthorized)
+                        {
+                            // Invalidate on every 401, including a second 401 or a write failure.
+                            if (renewal) AzureSearchTokenProvider.InvalidateToken(accessToken);
+                            if (renewal && attempt == 0 && (read || search))
+                            {
+                                Console.WriteLine("[Azure Auth] HTTP 401 received. Attempting token renewal.");
+                                continue;
+                            }
+                            throw new InvalidOperationException("Azure HTTP 401 at " + path + ". Authentication failed. Verify Azure authentication and permissions.");
+                        }
+                        if (allowMissing && response.StatusCode == HttpStatusCode.NotFound) return null;
+                        if (response.StatusCode == HttpStatusCode.Forbidden)
+                            throw new InvalidOperationException("Azure HTTP 403 at " + path + ". Verify Azure RBAC permissions.");
+                        if (!response.IsSuccessStatusCode)
+                            throw new InvalidOperationException("Azure HTTP " + (int)response.StatusCode + " at " + path + ". Verify quota, schema and permissions; no automatic retry.");
+                        string content = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+                        return String.IsNullOrWhiteSpace(content) ? new JObject() : JObject.Parse(content);
+                    }
                 }
             }
+            throw new InvalidOperationException("Azure Search authentication retry failed.");
         }
 
         /// <summary>Checks existing schema and quota, then optionally creates only missing dedicated resources.</summary>

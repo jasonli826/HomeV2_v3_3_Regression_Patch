@@ -10,6 +10,26 @@ namespace HomeV2.Search.Application
     public static class QueryParser
     {
         public const int MaxKeywordLength = 200;
+        // Keep the volume attached to its book type so "1 A" cannot become Grade 1.
+        // The same expression is used on catalog labels and incoming search text.
+        private const string PupilName = @"(?:pupil(?:['\u2019]s|s['\u2019]?)?[\s_-]*books?|pb)";
+        private const string Volume = @"([1-9][0-9]?)[\s_-]*([ab])";
+        private static readonly Regex PupilVolume = new Regex(
+            @"(?<![a-z0-9])" + PupilName + @"[\s_-]*" + Volume + @"(?![a-z0-9])",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        private static readonly Regex VolumeFirst = new Regex(
+            @"(?<![a-z0-9])" + Volume + @"[\s_-]+" + PupilName + @"(?![a-z0-9])(?![\s_-]*[0-9])",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        internal static readonly Regex NumberedPupilBook = new Regex(
+            @"(?<![a-z0-9])" + PupilName + @"[\s_-]*[0-9]",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        internal static string NormalizeVolumes(string text)
+        {
+            string forward = PupilVolume.Replace(text ?? "", "pupilbook$1$2");
+            return VolumeFirst.Replace(forward, "pupilbook$1$2").ToLowerInvariant();
+        }
+
         private static readonly string[][] Synonyms = {
             new[] { "math", "maths", "mathematics" },
             new[] { "pri", "primary" }, new[] { "sec", "secondary" },
@@ -52,7 +72,7 @@ namespace HomeV2.Search.Application
             var plan = new SearchPlan { Filters = filters, Tokens = new string[0], Alternatives = new string[0][] };
             if (keyword.Length == 0) return plan;
             // The POC has an intentionally limited English lexer. Never convert unsupported input to '*'.
-            string normalized = keyword.ToLowerInvariant().Replace("#.#", " ");
+            string normalized = NormalizeVolumes(keyword.Replace("#.#", " "));
             if (normalized.Any(c => c > 127 && !Char.IsWhiteSpace(c))) return Reject(plan, "Unsupported non-English query.");
             // Canonicalize explicit ordinal edition phrases; do not infer grades from them.
             normalized = Regex.Replace(normalized, @"\b([1-9][0-9]?)(st|nd|rd|th)\s+edition\b", m =>

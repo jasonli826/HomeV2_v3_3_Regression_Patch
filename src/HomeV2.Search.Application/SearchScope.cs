@@ -169,10 +169,28 @@ namespace HomeV2.Search.Application
             return titles.Length > 0 && titles.All(g => g.Contains(requested, StringComparer.Ordinal));
         }
 
-        /// <summary>Only explicit textbook/workbook concepts are resolved against catalog evidence.</summary>
+        private static readonly Regex VolumeToken = new Regex(@"^pupilbook[1-9][0-9]?[ab]$", RegexOptions.CultureInvariant);
+
+        // Match one complete label. A book title and an unrelated order number cannot combine.
+        private static bool HasVolume(Resource resource, string token)
+        {
+            // An explicit title takes precedence over stale tags and order codes.
+            foreach (string field in new[] { "title", "home_title", "display", "orderno", "keywords" })
+            {
+                var values = resource.Fields[field];
+                if (values.Any(value => Regex.Split(QueryParser.NormalizeVolumes(value), "[^a-z0-9]+").Contains(token)))
+                    return true;
+                // A numeric-only label or a different volume rules out lower-priority aliases.
+                if (values.Any(value => QueryParser.NumberedPupilBook.IsMatch(QueryParser.NormalizeVolumes(value))))
+                    return false;
+            }
+            return false;
+        }
+
+        /// <summary>Book concepts resolved against authorized catalog metadata.</summary>
         public static bool IsBookType(string token)
         {
-            return token == "tb" || token == "textbook" || token == "textbooks" ||
+            return VolumeToken.IsMatch(token) || token == "tb" || token == "textbook" || token == "textbooks" ||
                 token == "wb" || token == "workbook" || token == "workbooks";
         }
 
@@ -182,6 +200,11 @@ namespace HomeV2.Search.Application
             var fields = new[] { "title", "home_title", "display", "orderno", "type", "keywords", "series" };
             foreach (string token in plan.Tokens.Where(IsBookType))
             {
+                if (VolumeToken.IsMatch(token))
+                {
+                    if (!HasVolume(resource, token)) return false;
+                    continue;
+                }
                 var alternatives = QueryParser.Expand(token);
                 var pattern = new Regex("(?<![a-z0-9])(?:" + String.Join("|", alternatives.Select(t =>
                     String.Join(@"[\s_-]+", t.Split(' ').Select(Regex.Escape)))) + ")(?![a-z0-9])",

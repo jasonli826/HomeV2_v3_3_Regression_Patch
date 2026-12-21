@@ -78,9 +78,39 @@ function validateReport(report, request) {
   }
 }
 
+// Compare IDs, never totals. Do not turn failed engines into zero-result sets.
+function compareChannels(report) {
+  const outcomes = report?.Result?.Outcomes;
+  if (!Array.isArray(outcomes) || outcomes.map(o => o.Engine).sort().join() !== 'A,B,C' ||
+      report.Result.Plan?.Invalid || outcomes.some(o => o.Error || !Array.isArray(o.Hits))) return null;
+  const memberships = new Map();
+  for (const key of ['A', 'B', 'C']) {
+    const result = outcomes.find(o => o.Engine === key);
+    for (const hit of result.Hits) {
+      const id = hit.Id.toLowerCase();
+      const current = memberships.get(id) || '';
+      if (current.includes(key)) throw new Error('Duplicate channel ID within engine ' + key);
+      memberships.set(id, current + key);
+    }
+  }
+  const groups = { A: 0, B: 0, C: 0, AB: 0, AC: 0, BC: 0, ABC: 0 };
+  for (const keys of memberships.values()) groups[keys]++;
+  return { memberships, groups };
+}
+
+function channelSummary(report) {
+  const diff = compareChannels(report);
+  if (!diff) return '';
+  const g = diff.groups;
+  return ' | Channel IDs: all three ' + g.ABC + ', A only ' + g.A + ', B only ' + g.B +
+    ', C only ' + g.C + ', A+B only ' + g.AB + ', A+C only ' + g.AC +
+    ', B+C only ' + g.BC + '. B/C differences: ' + (g.B + g.C + g.AB + g.AC);
+}
+
 /** Creates the three result panels, preserving engine order and native ranking. */
 function renderPanels(report) {
   $('panels').replaceChildren();
+  const diff = compareChannels(report);
   const resources = new Map((report?.Resources || []).map(resource => [resource.Id, resource]));
   for (const [key, labels] of Object.entries(engines)) {
     const result = report?.Result.Outcomes.find(outcome => outcome.Engine === key);
@@ -98,8 +128,13 @@ function renderPanels(report) {
       if (!resource) throw new Error('A returned ID is missing validated metadata.');
       const f = resource.Fields;
       const card = element('div', undefined, 'hit');
-      card.append(element('div', `${index + 1}. ${f.home_title[0] || f.title[0] || f.display[0] || hit.Id}`, 'hit-title'));
+      card.append(element('div', `${index + 1}. ${f.title[0] || f.home_title[0] || f.display[0] || hit.Id}`, 'hit-title'));
       card.append(element('div', [f.subject.join(', '), f.grade.join(', '), f.type.join(', '), f.curriculum.join(', '), f.series.join(', ')].filter(Boolean).join(' · '), 'hit-meta'));
+      const foundBy = diff?.memberships.get(hit.Id.toLowerCase());
+      if (foundBy && foundBy !== 'ABC') card.append(element('strong', 'Found by ' + foundBy.split('').join(' + ') + ' only', 'hit-meta'));
+      if (f.home_title[0] && f.title[0] && f.title[0] !== f.home_title[0])
+        card.append(element('div', 'Home title: ' + f.home_title[0], 'hit-meta'));
+      if (f.orderno?.[0]) card.append(element('div', 'Order code: ' + f.orderno[0], 'hit-meta'));
       if (hit.Score != null) card.append(element('div', `Native score: ${hit.Score.toFixed(3)}`, 'hit-meta'));
       card.append(element('div', hit.Id, 'hit-id'));
       list.append(card);
@@ -155,6 +190,7 @@ async function compare(event) {
     const plan = report.Result.Plan;
     const interpreted = [...Object.entries(plan.Filters).map(([k, v]) => `${filterLabels[k]}: ${v}`), ...(plan.RequestedGrade ? [`Grade intent: ${plan.RequestedGrade}`] : []), ...(plan.CandidateCount != null ? [`Eligible B/C scope: ${plan.CandidateCount}`] : [])].join(' · ');
     $('interpretation').textContent = `B/C shared interpretation: ${plan.Tokens.join(' + ') || '(no keyword tokens)'}${interpreted ? ' | ' + interpreted : ''}${plan.Note ? ' | ' + plan.Note : ''}`;
+    $('interpretation').textContent += channelSummary(report);
     $('interpretation').hidden = false;
     $('timing').textContent = `Total ${report.Result.TotalMilliseconds.toFixed(1)} ms · scope checks ${report.Result.ScopeCheckMilliseconds.toFixed(1)} ms`;
     if (plan.Invalid) {

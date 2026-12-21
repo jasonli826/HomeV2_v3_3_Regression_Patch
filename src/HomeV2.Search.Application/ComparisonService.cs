@@ -67,12 +67,17 @@ namespace HomeV2.Search.Application
             var plan = QueryParser.Parse(request, corpus);
             var candidates = SearchScope.CandidateIds(corpus, plan);
             plan.CandidateCount = candidates.Length;
+            // Native adapters receive only terms that have not already been checked.
+            var native = SearchScope.NativePlan(plan);
+            if (native.Tokens.Length != plan.Tokens.Length)
+                plan.Note = ((plan.Note ?? "") + " Book type or volume checked in authorized metadata. Remaining text terms: " +
+                    (native.Tokens.Length == 0 ? "none (ID filter only)" : String.Join(", ", native.Tokens))).Trim();
             var explicitFilters = (request.Filters ?? new Dictionary<string, string>()).Where(f => !String.IsNullOrEmpty(f.Value))
                 .ToDictionary(f => f.Key, f => f.Value, StringComparer.Ordinal);
             var engines = new[] { "A", "B", "C" };
             int start = sequence++ % engines.Length;
             var outcomes = engines.Skip(start).Concat(engines.Take(start))
-                .Select(e => Run(e, request, plan, explicitFilters, candidates)).OrderBy(x => x.Engine).ToArray();
+                .Select(e => Run(e, request, native, explicitFilters, candidates)).OrderBy(x => x.Engine).ToArray();
             // Explain empty enhanced results without extra SQL/Azure requests or relaxing the scope.
             if (!plan.Invalid && outcomes.Any(o => o.Engine != "A" && o.Error == null && o.Hits != null && o.Hits.Length == 0))
                 plan.Note = String.Join(" | ", new[] { plan.Note, SearchScope.ExplainNoHits(corpus, plan) }.Where(n => !String.IsNullOrEmpty(n)));
