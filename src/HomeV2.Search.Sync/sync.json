@@ -1,0 +1,18 @@
+{
+  "Authentication": "ManagedIdentity",
+  "AllowUntrustedCertificate": false,
+  "SG": {
+    "SchoolId": "",
+    "UserId": "",
+    "Index": "homev2-library-compare-poc-v3",
+    "AllowUpload": false,
+    "MaxChanges": 100
+  },
+  "US": {
+    "SchoolId": "714F2A3B-3637-40EE-A8C9-9199B9246618",
+    "UserId": "F151EA3D-341F-46C5-A3F8-46183BE9AA56",
+    "Index": "homev2-library-compare-poc-us-v3",
+    "AllowUpload": false,
+    "MaxChanges": 25
+  }
+}
