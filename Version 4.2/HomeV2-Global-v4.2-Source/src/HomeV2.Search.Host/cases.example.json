@@ -1,0 +1,11 @@
+[
+  {"Name":"Multi-keyword","Request":{"Keyword":"maths grade 7","Filters":{}},"ExpectedIds":null},
+  {"Name":"Flexible order","Request":{"Keyword":"7 maths","Filters":{}},"ExpectedIds":null},
+  {"Name":"Abbreviations","Request":{"Keyword":"sec maths tb 7","Filters":{}},"ExpectedIds":null},
+  {"Name":"Correct spelling","Request":{"Keyword":"science 6","Filters":{}},"ExpectedIds":null},
+  {"Name":"Missing letter","Request":{"Keyword":"scince 6","Filters":{}},"ExpectedIds":null},
+  {"Name":"Transposition","Request":{"Keyword":"sceince 6","Filters":{}},"ExpectedIds":null},
+  {"Name":"Edition","Request":{"Keyword":"maths 4e","Filters":{}},"ExpectedIds":null},
+  {"Name":"Kindergarten","Request":{"Keyword":"K","Filters":{}},"ExpectedIds":null},
+  {"Name":"Expanded edition","Request":{"Keyword":"maths 4th edition","Filters":{}},"ExpectedIds":null}
+]

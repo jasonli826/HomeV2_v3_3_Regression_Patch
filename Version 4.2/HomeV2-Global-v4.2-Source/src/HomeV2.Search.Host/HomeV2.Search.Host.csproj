@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net47</TargetFramework>
+    <LangVersion>7.3</LangVersion>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+    <ProjectReference Include="../HomeV2.Search.Domain/HomeV2.Search.Domain.csproj" />
+    <ProjectReference Include="../HomeV2.Search.Application/HomeV2.Search.Application.csproj" />
+    <ProjectReference Include="../HomeV2.Search.Infrastructure/HomeV2.Search.Infrastructure.csproj" />
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+    <None Update="Web/**/*" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="cases.example.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

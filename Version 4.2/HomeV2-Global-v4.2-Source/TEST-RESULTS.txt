@@ -1,0 +1,106 @@
+HomeV2 Global 4.2 | Offline Release tests, .NET Framework 4.7, Roslyn build, Mono on Linux
+Build succeeded.
+    0 Warning(s)
+    0 Error(s)
+Build succeeded.
+    0 Warning(s)
+    0 Error(s)
+Build succeeded.
+    0 Warning(s)
+    0 Error(s)
+Simulated SQL and Azure
+POC target: GLOBAL | homev2-library-compare-poc-global-v4
+PASS 1 ID-free encrypted configuration
+POC target: GLOBAL | homev2-library-compare-poc-global-v4
+PASS 2 explicit staging certificate switch
+PASS 3 global reader cannot search as a user
+PASS 4 creation off by default
+PASS 5 upload off by default
+PASS 6 legacy target blocked
+POC target: GLOBAL | homev2-library-compare-poc-global-v4
+PASS 7 one global host target despite old environment
+SQL=5501 Azure=0 new=5501 changed=0 AzureOnlyEstimate=0 unchanged=0
+Global index absent. First load required.
+Dry run completed. No writes.
+PASS 8 dry run on missing index
+PASS 9 create map and schema only
+SQL=5501 Azure=0 new=5501 changed=0 AzureOnlyEstimate=0 unchanged=0
+REVIEW: check Azure-only rows, first-load conflicts or limits. No document writes.
+PASS 10 initial size cap
+SQL=5501 Azure=0 new=5501 changed=0 AzureOnlyEstimate=0 unchanged=0
+Verified full catalogue. Uploaded=5501 deleted=0
+PASS 11 5501 documents and retry failed item only
+SQL=5501 Azure=5501 new=0 changed=0 AzureOnlyEstimate=0 unchanged=5501
+Already aligned.
+PASS 12 unchanged rerun
+SQL=5501 Azure=5500 new=1 changed=1 AzureOnlyEstimate=0 unchanged=5499
+REVIEW: check Azure-only rows, first-load conflicts or limits. No document writes.
+PASS 13 limit blocks before upload
+SQL=5501 Azure=5500 new=1 changed=1 AzureOnlyEstimate=0 unchanged=5499
+Verified full catalogue. Uploaded=2 deleted=0
+PASS 14 update plus missing document
+SQL=5 Azure=5501 new=0 changed=0 AzureOnlyEstimate=5496 unchanged=5
+REVIEW: check Azure-only rows, first-load conflicts or limits. No document writes.
+PASS 15 extra rows trigger review without deletion
+PASS 16 empty source
+PASS 17 duplicate across pages
+PASS 18 permanent item failure
+PASS 19 read only
+PASS 20 US kindergarten alias isolated
+PASS 21 SG authorized subset
+PASS 22 US subset in same global index
+PASS 23 US K returns authorized Kindergarten 2 rows across three simulated paths
+PASS 24 permission change during final SQL check
+PASS 25 removed access refreshed
+PASS 26 revocation during request
+PASS 27 out of scope Azure ID
+PASS 28 changed metadata
+PASS 29 missing document
+PASS 30 volume isolation pupil book 1a
+PASS 31 volume isolation 1A pupil book
+PASS 32 volume isolation pupil book 1 A
+PASS 33 series abbreviation
+PASS 34 conflicting grades
+SQL=3 Azure=1 new=2 changed=0 AzureOnlyEstimate=0 unchanged=1
+Verified full catalogue. Uploaded=2 deleted=0
+PASS 35 resume interrupted first load
+SQL=3 Azure=3 new=0 changed=1 AzureOnlyEstimate=0 unchanged=2
+REVIEW: check Azure-only rows, first-load conflicts or limits. No document writes.
+PASS 36 initialization cannot replace existing documents
+SQL=3 Azure=3 new=0 changed=1 AzureOnlyEstimate=0 unchanged=2
+PASS 37 source changed before write
+PASS 38 unstable page never uploaded
+PASS 39 unapproved page destination
+PASS 40 incompatible map preserved
+Completed 40 checks.
+PowerShell 7 with mock executable
+PASS no Region parameter and fixed GLOBAL preflight
+Global catalogue --dry-run | homev2-library-compare-poc-global-v4
+Global catalogue --setup | homev2-library-compare-poc-global-v4
+Global catalogue --initialize | homev2-library-compare-poc-global-v4
+Global catalogue --sync | homev2-library-compare-poc-global-v4
+Global catalogue --dry-run | homev2-library-compare-poc-global-v4
+PASS console error propagated
+--dry-run 
+--setup 
+--initialize 
+--sync YES
+--dry-run 
+Chromium with real DemoServer and simulated data
+3 approved channels
+PASS three panels
+PASS #exportBtn
+PASS #csvBtn
+PASS refreshed count and filters, valid selection preserved
+Search rejected: Expected a grade from 1 to 13 or Kindergarten after grade.
+PASS invalid input, export reset, origin check
+PASS rejects malformed content type
+Smoke checks with intentionally disabled writes
+inspect-sql | preflight | verify | compare <keyword> | serve | benchmark <cases.json> [1..10]
+2026-12-26T15:35:31.3856560Z --setup target=homev2-library-compare-poc-global-v4
+2026-12-26T15:35:31.5149210Z FAILED configuration: Resource creation disabled in sync.json.
+2026-12-26T15:35:31.6544530Z --sync target=homev2-library-compare-poc-global-v4
+2026-12-26T15:35:31.8217430Z FAILED configuration: Metadata upload disabled in sync.json.
+HomeV2.Search.Sync.exe [--dry-run | --setup | --initialize | --sync]
+PASS entry points and safe default settings
+No live SQL, Azure or Windows environment tested.

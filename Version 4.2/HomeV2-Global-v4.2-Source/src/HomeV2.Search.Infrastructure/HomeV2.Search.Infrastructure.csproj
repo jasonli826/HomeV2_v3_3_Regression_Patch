@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net47</TargetFramework>
+    <LangVersion>7.3</LangVersion>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+    <ProjectReference Include="../HomeV2.Search.Domain/HomeV2.Search.Domain.csproj" />
+    <ProjectReference Include="../HomeV2.Search.Application/HomeV2.Search.Application.csproj" />
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+    <Reference Include="System.Data" />
+    <Reference Include="System.Net.Http" />
+    <EmbeddedResource Include="Sql/Metadata.sql" LogicalName="HomeV2.Search.Infrastructure.Sql.Metadata.sql" />
+  </ItemGroup>
+</Project>

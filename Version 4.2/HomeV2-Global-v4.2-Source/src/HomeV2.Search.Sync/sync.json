@@ -1,0 +1,10 @@
+{
+  "Authentication": "ManagedIdentity",
+  "AllowUntrustedCertificate": false,
+  "Index": "homev2-library-compare-poc-global-v4",
+  "AllowCreate": false,
+  "AllowUpload": false,
+  "PageSize": 500,
+  "MaxInitialDocuments": 100000,
+  "MaxChanges": 250
+}
