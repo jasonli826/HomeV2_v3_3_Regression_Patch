@@ -1,15 +1,208 @@
-#Requires -Version 5.1
 <#
 .SYNOPSIS
-    Global v4 catalogue and shared comparison host.
+    Preview, load or synchronize the HomeV2 Global v4.2 catalogue,
+    verify an approved user's library or start the comparison website.
+
 .DESCRIPTION
-    -DryRun previews global changes. -InitializeIndex creates schema only.
-    Add -ApproveMetadataUpload -NoServe for a global first load.
-    -Sync -ApproveMetadataUpload updates existing records and adds new ones.
-    No IDs are used by the sync console. Configure sync.json before use.
-    Web commands still require an approved test identity.
-    See README.md for permissions, deployment and rollback.
+    Run from the folder containing Start-HomeV2-POC.ps1.
+    The global catalogue uses one index, homev2-library-compare-poc-global-v4.
+    The Sync console pushes SQL metadata directly to Azure AI Search.
+    Catalogue operations need no region, school ID or user ID.
+    Host checks and web searches still use SQL permissions for one test user.
+
+    QUICK START FOR STAGING
+    1. Open Windows PowerShell and change to the deployment directory.
+       Set-Location 'D:\Application\HomeV2POC_Global'
+    2. Check the deployed configuration without displaying credentials.
+       Get-Content .\Sync\sync.json -Raw | ConvertFrom-Json | Select-Object Authentication,Index,AllowCreate,AllowUpload
+    3. For manual Environment mode or the web host, sign in if needed.
+       Connect-AzAccount -Subscription 'MCE AzureSub01'
+       az login
+       az account set --subscription "MCE AzureSub01"
+    4. Start with a read-only preview. Review the index and document counts.
+       .\Start-HomeV2-POC.ps1 -DryRun
+    5. Choose the relevant example below. Do not run every example in order.
+
+    FIRST LOAD
+    Confirm the staging catalogue procedure, SQL permissions, approved
+    metadata, private connectivity and Search capacity. See README.md.
+    Start with AllowCreate and AllowUpload set to false in Sync\sync.json.
+    After reviewing the preview, enable both for an approved initial load.
+       .\Start-HomeV2-POC.ps1 -InitializeIndex -ApproveMetadataUpload -NoServe
+    Restore AllowCreate to false. Leave AllowUpload enabled only when
+    authorized for ongoing sync. Preview again to confirm the result.
+       .\Start-HomeV2-POC.ps1 -DryRun
+
+    ROUTINE UPDATES
+    Preview first. Review new, changed and Azure-only records.
+       .\Start-HomeV2-POC.ps1 -DryRun
+    With AllowUpload enabled and the changes approved, run the update.
+       .\Start-HomeV2-POC.ps1 -Sync -ApproveMetadataUpload
+    Review Sync\Logs and repeat the preview. Investigate Azure-only rows
+    before retrying. The console does not delete documents automatically.
+
+.PARAMETER DryRun
+    Preview global changes without writing to Azure Search or serving the site.
+    Select only one of DryRun, InitializeIndex and Sync.
+
+.PARAMETER Sync
+    Add missing documents and replace changed documents in the existing
+    global index. Requires ApproveMetadataUpload and AllowUpload set to true.
+    Exits after synchronization.
+
+.PARAMETER SchoolId
+    Approved school GUID for host checks and web searches. Defaults to
+    POC_SCHOOL_ID or prompts when missing. Supply both IDs together.
+
+.PARAMETER UserId
+    Approved user GUID for the selected school. Defaults to POC_USER_ID
+    or prompts when missing. The host validates the pair against SQL.
+
+.PARAMETER InitializeIndex
+    Create missing global Search resources. Requires AllowCreate set to true.
+    Used alone, creates the schema and synonym map and exits without loading
+    data. Add ApproveMetadataUpload for the first load. Use Sync later for
+    changes to existing records.
+
+.PARAMETER ApproveMetadataUpload
+    Authorize document uploads with InitializeIndex or Sync for this run.
+    Also requires AllowUpload set to true in the active sync.json.
+
+.PARAMETER FastStart
+    Skip standalone SQL inspection and verification. The host still checks
+    authorized documents when serving. Use only for web startup.
+
+.PARAMETER AllowUntrustedCertificate
+    Use only for an approved staging SQL certificate exception. SQL traffic
+    remains encrypted, but server certificate validation is bypassed.
+    This switch does not grant Key Vault access or resolve HTTP 403 errors.
+
+.PARAMETER Configuration
+    Select Debug or Release when running from a built source tree.
+    Uses src\HomeV2.Search.Host\bin\<Configuration>\net47 and
+    src\HomeV2.Search.Sync\bin\<Configuration>\net47 as applicable.
+    Check sync.json in the Sync build output. Omit for deployed binaries.
+
+.PARAMETER CheckOnly
+    Inspect the selected user's SQL metadata and run Azure preflight.
+    Exit without comparing documents or starting the website.
+
+.PARAMETER VerifyOnly
+    Check the selected user's authorized SQL documents against Azure.
+    Exit without starting the website. This checks one user's access scope.
+
+.PARAMETER NoServe
+    Use with InitializeIndex and ApproveMetadataUpload to finish the first
+    load without prompting for test IDs or starting the website.
+
+.EXAMPLE
+    .\Start-HomeV2-POC.ps1 -DryRun
+
+    Preview the global catalogue. No school or user ID is required.
+
+.EXAMPLE
+    .\Start-HomeV2-POC.ps1 -DryRun -AllowUntrustedCertificate
+
+    Preview on staging when the SQL certificate exception is approved.
+
+.EXAMPLE
+    .\Start-HomeV2-POC.ps1 -InitializeIndex
+
+    Create missing resources only. Skip this separate step when using
+    the combined first load below.
+
+.EXAMPLE
+    .\Start-HomeV2-POC.ps1 -InitializeIndex -ApproveMetadataUpload -NoServe
+
+    Create missing resources and upload the approved global catalogue.
+    Exit without starting the web host.
+
+.EXAMPLE
+    .\Start-HomeV2-POC.ps1 -InitializeIndex -ApproveMetadataUpload
+
+    Load the approved catalogue, then verify and start the website
+    using an approved school and user.
+
+.EXAMPLE
+    .\Start-HomeV2-POC.ps1 -Sync -ApproveMetadataUpload
+
+    Update an existing global index and exit. No web host is started.
+
+.EXAMPLE
+    .\Start-HomeV2-POC.ps1 -Sync -ApproveMetadataUpload -AllowUntrustedCertificate
+
+    Run an approved update with the staging SQL certificate exception.
+
+.EXAMPLE
+    .\Start-HomeV2-POC.ps1 -CheckOnly
+
+    Check SQL and Azure connectivity for the test account.
+
+.EXAMPLE
+    .\Start-HomeV2-POC.ps1 -VerifyOnly
+
+    Verify the test account's authorized documents without serving.
+
+.EXAMPLE
+    .\Start-HomeV2-POC.ps1
+
+    Run normal verification and start the deployed website.
+    Enter the approved school and user GUIDs when prompted.
+
+.EXAMPLE
+    .\Start-HomeV2-POC.ps1 -SchoolId $env:POC_SCHOOL_ID -UserId $env:POC_USER_ID
+
+    Start with both approved GUIDs already set in the current shell.
+
+.EXAMPLE
+    .\Start-HomeV2-POC.ps1 -FastStart
+
+    Start the deployed website with host-level verification.
+
+.EXAMPLE
+    .\Start-HomeV2-POC.ps1 -FastStart -AllowUntrustedCertificate
+
+    Start the website with the approved staging SQL certificate exception.
+
+.EXAMPLE
+    .\Start-HomeV2-POC.ps1 -Configuration Debug
+
+    Start the Debug host from the solution directory.
+
+.EXAMPLE
+    .\Start-HomeV2-POC.ps1 -Configuration Release -DryRun
+
+    Preview using the Release Sync build and its output sync.json.
+
+.EXAMPLE
+    .\Start-HomeV2-POC.ps1 -Configuration Release -FastStart
+
+    Start the Release host from the solution directory.
+
+.NOTES
+    HomeV2 Global v4.2 | Windows PowerShell 5.1 | .NET Framework 4.7
+    Deploy this script beside HomeV2.Search.Host.exe with Web and Sync
+    subfolders. Sync contains HomeV2.Search.Sync.exe and sync.json.
+
+    Authentication in sync.json defaults to ManagedIdentity for the VM.
+    Set Authentication to Environment for interactive Sync with Azure
+    PowerShell and Azure CLI. Both the Environment path and the web host
+    need Az.Accounts, Az.KeyVault supporting -AsPlainText, Azure CLI 2.54.0
+    or later, and matching subscription and tenant contexts. The PowerShell
+    account needs permission to read the SQL secrets in kv-serveraccess.
+    Environment mode checks SQL before requesting the Search token for
+    catalogue operations that need SQL. Schema-only setup skips SQL.
+
+    Open http://localhost:8765/ after startup succeeds. Keep PowerShell
+    open and press Ctrl+C to stop before switching test accounts.
+
+    Display the examples or full instructions from PowerShell.
+    Get-Help .\Start-HomeV2-POC.ps1 -Examples
+    Get-Help .\Start-HomeV2-POC.ps1 -Full
 #>
+
+#Requires -Version 5.1
+
 [CmdletBinding()]
 param(
     [switch]$DryRun,
@@ -46,7 +239,7 @@ foreach ($key in 'HOMEV2_SQL_USER','HOMEV2_SQL_PASSWORD','HOMEV2_STAGING_CERT_EX
     $original[$key] = [Environment]::GetEnvironmentVariable($key,'Process')
 }
 $locationPushed = $false
-$builder = $conn = $connectionString = $dbUser = $dbPassword = $null
+$connectionString = $null
 
 function Clear-PocWriteApprovals {
     Remove-Item Env:POC_ALLOW_WRITES,Env:POC_APPROVED_METADATA_UPLOAD -ErrorAction SilentlyContinue
@@ -107,7 +300,8 @@ function Get-ApprovedAzureContext {
     if ([string]$ctx.Subscription.Id -ne $subId.ToString('D') -or [string]$ctx.Tenant.Id -ne $tenantId.ToString('D')) {
         throw 'Azure PowerShell and Azure CLI must use the same approved subscription and tenant.'
     }
-    return $subId.ToString('D')
+    Write-Host "PASS: Azure subscription and tenant match. PowerShell account $($ctx.Account.Id), CLI account $($acct.user.name)."
+    return [PSCustomObject]@{ SubscriptionId=$subId.ToString('D'); Profile=$ctx }
 }
 
 function Set-AzureSearchAuthentication([string]$SubscriptionId) {
@@ -193,6 +387,52 @@ function Invoke-PocMetadataVerification([switch]$AllowIndexingDelay) {
 }
 
 
+function Get-CheckedSqlSettings {
+    param($Context, [bool]$TrustException, [switch]$ForSync)
+    Add-Type -AssemblyName System.Data
+    $builder = $conn = $dbUser = $dbPassword = $connectionString = $null
+    try {
+        Write-Host "Reading SQL credentials from $vaultName using Azure PowerShell..."
+        try {
+            $dbUser = Get-AzKeyVaultSecret -VaultName $vaultName -Name 'dbaisearch-user' -AsPlainText -DefaultProfile $Context -ErrorAction Stop
+            $dbPassword = Get-AzKeyVaultSecret -VaultName $vaultName -Name 'dbaisearch-pwd' -AsPlainText -DefaultProfile $Context -ErrorAction Stop
+        } catch {
+            Write-Warning "Key Vault read failed for $($Context.Account.Id) on $vaultName. Check the selected account and secret Get permission."
+            throw
+        }
+        if ([string]::IsNullOrWhiteSpace($dbUser) -or [string]::IsNullOrEmpty($dbPassword)) { throw 'Missing SQL credentials.' }
+        Write-Host "PASS: Key Vault credentials retrieved." -ForegroundColor Green
+        $builder = New-Object System.Data.SqlClient.SqlConnectionStringBuilder
+        $builder['Data Source'] = $sqlServer
+        $builder['Initial Catalog'] = $database
+        $builder['Integrated Security'] = $false
+        $builder.set_UserID([string]$dbUser)
+        $builder.set_Password([string]$dbPassword)
+        $builder['Encrypt'] = $true
+        $builder['TrustServerCertificate'] = $TrustException
+        $builder['Persist Security Info'] = $false
+        $builder['ApplicationIntent'] = 'ReadOnly'
+        $builder['Connect Timeout'] = $sqlConnectionTimeoutSeconds
+        $connectionString = $builder.get_ConnectionString()
+        if ($TrustException) {
+            Write-Warning 'Staging certificate exception requested. SQL encryption stays enabled.'
+        }
+        $conn = New-Object System.Data.SqlClient.SqlConnection
+        try {
+            $conn.ConnectionString = $connectionString
+            $conn.Open()
+            Write-Host 'PASS: SQL connection successful.' -ForegroundColor Green
+        } finally { $conn.Dispose(); $conn = $null }
+        if ($ForSync) {
+            return [PSCustomObject]@{ User=$dbUser; Password=$dbPassword }
+        }
+        return $connectionString
+    } finally {
+        if ($null -ne $builder) { $builder.Clear() }
+        $dbUser = $dbPassword = $connectionString = $null
+    }
+}
+
 function Invoke-GlobalCatalogue([string]$Mode) {
     $dir = Join-Path $PSScriptRoot 'Sync'
     if ($Configuration) { $dir = Join-Path $PSScriptRoot "src\HomeV2.Search.Sync\bin\$Configuration\net47" }
@@ -200,14 +440,22 @@ function Invoke-GlobalCatalogue([string]$Mode) {
     $options = Get-Content -LiteralPath (Join-Path $dir 'sync.json') -Raw | ConvertFrom-Json
     if ($options.Index -cne $globalIndex) { throw 'Incorrect global sync target.' }
     if (!(Test-Path -LiteralPath $console -PathType Leaf)) { throw "Missing $console" }
+    Write-Host "Sync authentication $($options.Authentication) | $globalIndex"
     try {
         if ($options.Authentication -ceq 'Environment') {
             $azureCliPath = (Get-Command az -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
-            $subscriptionId = Get-ApprovedAzureContext
-            Set-AzureSearchAuthentication $subscriptionId
+            $approved = Get-ApprovedAzureContext
+            $credentials = $null
             if ($Mode -ne '--setup') {
-                $env:HOMEV2_SQL_USER = Get-AzKeyVaultSecret -VaultName $vaultName -Name 'dbaisearch-user' -AsPlainText -ErrorAction Stop
-                $env:HOMEV2_SQL_PASSWORD = Get-AzKeyVaultSecret -VaultName $vaultName -Name 'dbaisearch-pwd' -AsPlainText -ErrorAction Stop
+                $exception = $AllowUntrustedCertificate.IsPresent -or ($true -eq $options.AllowUntrustedCertificate -and $options.AllowUntrustedCertificate -is [bool])
+                $credentials = Get-CheckedSqlSettings -Context $approved.Profile -TrustException $exception -ForSync
+            }
+            # Expose SQL secrets only after the CLI exits.
+            Set-AzureSearchAuthentication $approved.SubscriptionId
+            if ($null -ne $credentials) {
+                $env:HOMEV2_SQL_USER = $credentials.User
+                $env:HOMEV2_SQL_PASSWORD = $credentials.Password
+                $credentials = $null
             }
         } elseif ($options.Authentication -cne 'ManagedIdentity') { throw 'Unknown authentication mode.' }
         if ($AllowUntrustedCertificate) { $env:HOMEV2_STAGING_CERT_EXCEPTION = 'YES' }
@@ -215,6 +463,7 @@ function Invoke-GlobalCatalogue([string]$Mode) {
         & $console $Mode
         if ($LASTEXITCODE -ne 0) { throw "Global catalogue stopped (exit $LASTEXITCODE). Review Sync logs." }
     } finally {
+        $credentials = $null
         Clear-PocEnvironment
     }
 }
@@ -254,38 +503,13 @@ try {
     if (!$vaultCommand.Parameters.ContainsKey('AsPlainText')) { throw 'Az.KeyVault must support -AsPlainText.' }
     $azureCliPath = (Get-Command az -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
     if (!$azureCliPath) { throw 'Azure CLI executable unavailable.' }
-    $subscriptionId = Get-ApprovedAzureContext
+    $approved = Get-ApprovedAzureContext
     $schoolGuid = Get-ApprovedGuid 'School ID' $SchoolId
     $userGuid = Get-ApprovedGuid 'User ID' $UserId
     Write-Host "Using the selected test account."
 
-    $dbUser = Get-AzKeyVaultSecret -VaultName $vaultName -Name 'dbaisearch-user' -AsPlainText -ErrorAction Stop
-    $dbPassword = Get-AzKeyVaultSecret -VaultName $vaultName -Name 'dbaisearch-pwd' -AsPlainText -ErrorAction Stop
-    if ([string]::IsNullOrWhiteSpace($dbUser) -or [string]::IsNullOrEmpty($dbPassword)) { throw 'Missing SQL credentials.' }
-    $builder = New-Object System.Data.SqlClient.SqlConnectionStringBuilder
-    $builder['Data Source'] = $sqlServer
-    $builder['Initial Catalog'] = $database
-    $builder['Integrated Security'] = $false
-    $builder.set_UserID([string]$dbUser)
-    $builder.set_Password([string]$dbPassword)
-    $builder['Encrypt'] = $true
-    $builder['TrustServerCertificate'] = $AllowUntrustedCertificate.IsPresent
-    $builder['Persist Security Info'] = $false
-    $builder['ApplicationIntent'] = 'ReadOnly'
-    $builder['Connect Timeout'] = $sqlConnectionTimeoutSeconds
-    $connectionString = $builder.get_ConnectionString()
-    if ($AllowUntrustedCertificate) {
-        Write-Warning 'Staging certificate exception requested. SQL encryption stays enabled.'
-        $env:POC_ALLOW_UNTRUSTED_CERTIFICATE = 'YES'
-    }
-    $conn = New-Object System.Data.SqlClient.SqlConnection
-    try {
-        $conn.ConnectionString = $connectionString
-        $conn.Open()
-        Write-Host 'PASS: SQL connection successful.' -ForegroundColor Green
-    } finally { $conn.Dispose(); $conn = $null }
-    $builder.Clear()
-    $builder = $dbUser = $dbPassword = $null
+    $connectionString = Get-CheckedSqlSettings -Context $approved.Profile -TrustException $AllowUntrustedCertificate.IsPresent
+    if ($AllowUntrustedCertificate) { $env:POC_ALLOW_UNTRUSTED_CERTIFICATE = 'YES' }
     $env:POC_APPROVED_SQL_SERVER = $sqlServer
     $env:POC_APPROVED_STAGING_READ = 'YES'
     $env:POC_SCHOOL_ID = $schoolGuid
@@ -296,7 +520,7 @@ try {
             Invoke-PocCommand 'inspect-sql'
         } finally { Remove-Item Env:POC_SQL_CONNECTION_STRING -ErrorAction SilentlyContinue }
     }
-    Set-AzureSearchAuthentication $subscriptionId
+    Set-AzureSearchAuthentication $approved.SubscriptionId
     Invoke-PocCommand 'preflight'
     if ($CheckOnly) { Write-Host 'Read-only preflight complete. No metadata comparison performed.'; return }
 
@@ -311,9 +535,7 @@ try {
     try {
         Clear-PocEnvironment
         foreach ($key in $original.Keys) { [Environment]::SetEnvironmentVariable($key,$original[$key],'Process') }
-        $dbUser = $dbPassword = $connectionString = $null
-        if ($null -ne $conn) { $conn.Dispose() }
-        if ($null -ne $builder) { $builder.Clear() }
+        $connectionString = $null
     } finally {
         if ($locationPushed) { Pop-Location }
     }
