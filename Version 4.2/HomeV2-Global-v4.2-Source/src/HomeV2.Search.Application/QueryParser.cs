@@ -74,6 +74,8 @@ namespace HomeV2.Search.Application
             // The POC has an intentionally limited English lexer. Never convert unsupported input to '*'.
             string normalized = NormalizeVolumes(keyword.Replace("#.#", " "));
             if (normalized.Any(c => c > 127 && !Char.IsWhiteSpace(c))) return Reject(plan, "Unsupported non-English query.");
+            // The catalogue stores the Kindergarten label with a local year suffix.
+            normalized = Regex.Replace(normalized, @"\bkindergarten\s+2\b", "k", RegexOptions.CultureInvariant);
             // Canonicalize explicit ordinal edition phrases; do not infer grades from them.
             normalized = Regex.Replace(normalized, @"\b([1-9][0-9]?)(st|nd|rd|th)\s+edition\b", m =>
             {

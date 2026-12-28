@@ -1,6 +1,36 @@
-# HomeV2 shared library search v4
+# HomeV2 Global v4.2 | Combined catalogue update
 
-This is a staging POC. The sync console reads the full main-library catalogue and pushes metadata to one Azure AI Search index. It needs no school, user or region. It does not create an Azure-managed indexer. The web host still needs an approved test account. Each process serves one identity. Keep it on localhost. Do not expose a fixed test account through an anonymous proxy.
+All three searches and Sync now read the same global library. No school ID, user ID or region is requested. The application is for authorized internal evaluators with full catalogue access. Keep it on localhost on a restricted machine. Do not expose the host through an anonymous website or proxy. Production entitlements and the original user-specific SQL procedure are untouched.
+
+## Upgrade an existing Global v4.2 installation
+
+1. Stop the old host with Ctrl+C. Pause any scheduled Sync during the folder swap. Back up the old folder, including Sync\sync.json. Extract the entire runtime to a clean folder. Keep the old installation for rollback. The launcher alone cannot update the host.
+2. The index remains homev2-library-compare-poc-global-v4. Reuse the existing global index and catalogue procedure. No SQL change, index deletion or rebuild is needed for this patch. An empty or missing index needs the initial load below.
+3. For the manual staging session, keep the PowerShell managed identity that could read Key Vault and the Azure CLI account that could read Search. The supplied Sync\sync.json uses Environment with writes disabled. Do not overwrite a working scheduled configuration without reviewing its credentials and limits.
+4. In the working PowerShell session run these commands individually. Use the certificate exception only where already approved for staging. Otherwise omit that flag throughout.
+
+```powershell
+Set-Location 'D:\Application\HomeV2POC_Global'
+.\Start-HomeV2-POC.ps1 -DryRun -AllowUntrustedCertificate
+.\Start-HomeV2-POC.ps1 -VerifyOnly -AllowUntrustedCertificate
+.\Start-HomeV2-POC.ps1 -FastStart -AllowUntrustedCertificate
+```
+
+If the preview reports a missing index, stop before verification and follow First load. Review discrepancies before authorizing updates. For a new session on the approved VM, select the system identity for Key Vault. Sign in to the CLI separately for Search if needed.
+
+```powershell
+Connect-AzAccount -Identity -Subscription 'MCE AzureSub01' -Scope Process
+az login
+az account set --subscription "MCE AzureSub01"
+```
+
+Open http://localhost:8765/ on the VM and refresh the page. The header should show the global SQL count from the preview. The earlier 3,848 is an observation, never a hard-coded target. Search K, Kindergarten 2, Grade 1, pri 1, sec 1, MPAH and pupil book 1a. Check the actual channel IDs and filters.
+
+## Comparison semantics
+
+The old Table stored procedure requires a user. A is now labelled Global SQL Search. It uses a parameterized literal phrase on title, home title or order number. B uses enhanced SQL and C uses Azure search. All use shared grade, level, subject, book type and explicit filter constraints. A grade-only query checks eligible IDs without requiring the grade text in titles. Kindergarten 2 maps to K across the catalogue. Numeric grade 2 stays separate. A generic Grade 1 includes Primary 1 and Grade 1, while pri 1 stays specific. Qualified secondary years remain distinct. Phrase, synonym and ranking behaviour can produce different hit lists.
+
+The host reads the same 500-row SQL catalogue pages as Sync and verifies all SQL documents against Search. Azure-only IDs cannot enter the results. Use the Sync preview to detect extra Azure documents. The host limit is 100,000 channels. Large live runs may require tuning and SQL load testing.
 
 ## Build or deploy
 
@@ -12,8 +42,8 @@ This is a staging POC. The sync console reads the full main-library catalogue an
 
 1. Run Database/Check_Catalogue.sql. Confirm with the data owner that every eligible main channel may be uploaded across all schools. This includes all schools matching the SQL criteria. The selection uses lms_channel_id = 6 with a resource and at least one subject. It can include expired items, samples and teacher resources. It excludes other channel families. There is no independent check of publication status. Only the ten metadata fields in Metadata.sql and the channel GUID enter the index. Review free text before approval.
 2. Review any existing procedure of the same name and save its definition first. Deploy Database/s_src_get_library_search_index_data.sql in staging. Run Database/Validate_Catalogue.sql in a fresh SSMS window. This checks paging against the selection rule. The old user procedure, tables and triggers are unchanged. SQL Server must support CREATE OR ALTER and OPENJSON (compatibility level 130 or higher).
-3. Grant the sync reader EXECUTE on the new procedure and SELECT on the tables in the embedded Metadata.sql. The host needs the existing Table procedure, metadata SELECT and school/user lookup. Enforce read-only database permissions. Verify Search access to read schema, synonym map and documents. The initial operator also needs resource creation and document writes. The scheduled account needs document writes and no resource creation. Limit service access to trusted operators because direct index readers can see the entire catalogue.
-4. Default ManagedIdentity uses the Azure VM system identity for Search and the two existing Key Vault SQL secrets. For manual use with the existing Azure CLI and Az PowerShell sign-ins, set Authentication to Environment in the deployed sync.json and use the script. The launcher supplies the Azure CLI renewal settings for the sync run. A direct Environment launch with only a bearer token cannot renew it. Use managed identity for long jobs. The web host uses the existing PowerShell and CLI sessions in either case. Prefer a trusted SQL certificate. Only on approved staging, append -AllowUntrustedCertificate to the relevant command for the temporary exception. Encryption remains enabled.
+3. Grant the sync reader EXECUTE on the new procedure and SELECT on the tables in the embedded Metadata.sql. The host needs the same catalogue EXECUTE and metadata SELECT access. Enforce read-only database permissions. Verify Search access to read schema, synonym map and documents. The initial operator also needs resource creation and document writes. The scheduled account needs document writes and no resource creation. Limit service access to trusted operators because direct index readers can see the entire catalogue.
+4. Optional ManagedIdentity uses the Azure VM system identity for Search and the two existing Key Vault SQL secrets. For manual use, keep Environment in the deployed sync.json. The launcher supplies the Azure CLI renewal settings for the sync run. A direct Environment launch with only a bearer token cannot renew it. Use managed identity for long jobs. The web host uses the existing PowerShell and CLI sessions in either case. Prefer a trusted SQL certificate. Only on approved staging, append -AllowUntrustedCertificate to the relevant command for the temporary exception. Encryption remains enabled.
 
 ## First load from the deployment directory
 
@@ -32,7 +62,7 @@ Use -InitializeIndex alone for schema creation only. Set AllowCreate back to fal
     .\Start-HomeV2-POC.ps1 -DryRun
     .\Start-HomeV2-POC.ps1 -Sync -ApproveMetadataUpload
 
-With ManagedIdentity, schedule Sync\HomeV2.Search.Sync.exe with argument --sync in Windows Task Scheduler on one VM. Use the Sync directory as Start in. Do not overlap runs. Start hourly and check duration and SQL load before shortening the interval. The console defaults to --dry-run. Logs are under Sync/Logs. Allow write access there. Codes are 0 success, 1 failure, 2 review required, 3 overlapping or interrupted run, 64 invalid arguments.
+Only after the VM identity has been granted and tested for both Search and Key Vault, select ManagedIdentity in the scheduled configuration and schedule Sync\HomeV2.Search.Sync.exe with argument --sync in Windows Task Scheduler on one VM. Use the Sync directory as Start in. Do not overlap runs. Start hourly and check duration and SQL load before shortening the interval. The console defaults to --dry-run. Logs are under Sync/Logs. Allow write access there. Codes are 0 success, 1 failure, 2 review required, 3 overlapping or interrupted run, 64 invalid arguments.
 
 Every run compares all SQL pages. Page signatures detect changes between planning and upload. Writes replace only new or changed documents. The job verifies after writing. If a later page fails, earlier batches may already be committed. Preview again before retrying. Azure-only rows stop updates for review. No automatic deletion takes place. Resolve stale documents under your approved retention process and rerun. SQL authorization still controls visibility.
 
@@ -41,9 +71,7 @@ Every run compares all SQL pages. Page signatures detect changes between plannin
     .\Start-HomeV2-POC.ps1 -VerifyOnly
     .\Start-HomeV2-POC.ps1 -FastStart
 
-Only one global target exists. No region argument or default teacher is used. The host reads POC_SCHOOL_ID and POC_USER_ID or prompts for the approved test identity. You can also pass both -SchoolId and -UserId together. SQL validates the pairing and determines grade rules from the school template. No identity is needed for catalogue operations. Each web process serves one account with 1 to 5000 authorized channels. This limit does not cap the global catalogue. Stop the host with Ctrl+C before switching accounts. Open http://localhost:8765/ on the same machine.
-
-Check the three result lists by channel ID against SQL for teachers from different school templates and a restricted student. Include K, pupil book 1a, MPAH and a deliberately unauthorized book. Test a permission removal and an authorized metadata update followed by sync. A missing or changed authorized document blocks comparison until resolved. Equal counts alone do not prove correct search results.
+Use Ctrl+C to stop. Recheck the preview if catalogue verification fails.
 
 ## Repeat offline checks and rollback
 
@@ -54,17 +82,5 @@ From a VS developer prompt in the source root run the following commands.
 
 The checks use synthetic records and simulated HTTP. See TEST-RESULTS.txt. Live SQL permissions, execution plans, Azure capacity, private connectivity, Windows startup and search relevance still require staging checks.
 
-To roll back, stop the scheduled job and host, restore the previous application directory and launch its original script with the matching regional identity. Leave the v4 resources untouched for review. Restore any pre-existing SQL procedure definition if it was replaced.
+To roll back, stop the host and scheduled job, then restore the saved application directory and matching configuration. Leave the index intact.
 
-## Release 4.2
-
-Replace the launcher and host together. Remove the old region parameter from saved startup commands. Existing global v4 installations need no reindex for this update.
-
-## Previous release 4.1
-
-The v4 index name and schema stay unchanged. Replace the host, web assets, sync console and libraries together. Review your deployed sync.json before replacing it. The package defaults to disabled writes.
-
-- The page now refreshes the count and dropdowns using each verified comparison. A failed comparison clears old data and rechecks access.
-- The host rejects invalid JSON media types. The console preserves date-like secret values as strings and can use the host's CLI token renewal logic. SQL secrets and write flags are excluded from the renewal process.
-- The expanded checks cover exact pupil book volumes, conflicting grades, MPAH expansion, restart after a partial initial upload, SQL changes during writes and unsafe continuation destinations.
-- Run the staging checks listed above before enabling scheduled updates. Bulk approval includes the entire selected main-library catalogue. Direct access to the global index must remain restricted.

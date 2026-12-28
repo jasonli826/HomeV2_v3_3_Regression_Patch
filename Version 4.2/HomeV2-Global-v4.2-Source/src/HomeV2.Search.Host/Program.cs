@@ -35,7 +35,7 @@ namespace HomeV2.Search.Host
                 if (command == "inspect-sql")
                 {
                     var resources = ComparisonService.ReadScope(sql);
-                    Console.WriteLine("PASS: Table SP and approved metadata SELECT. Main channels: " + resources.Length);
+                    Console.WriteLine("PASS: Global catalogue and metadata SELECT. Main channels: " + resources.Length);
                     foreach (string field in Metadata.Fields) Console.WriteLine(field + ": " + resources.Count(r => r.Fields[field].Length > 0) + " populated channels");
                     Console.WriteLine("No Azure access or SQL writes. Data owner must separately approve exact metadata upload.");
                     return 0;
@@ -44,9 +44,8 @@ namespace HomeV2.Search.Host
                 {
                     cloud.Preflight();
                     if (command == "preflight") return 0;
-                    // Determine grade rules from the validated SQL pairing. The index is global.
-                    var service = new ComparisonService(sql, cloud, sql.UsesKindergartenAlias());
-                    Console.WriteLine("PASS: authorized SQL scope verified against the shared index. Channels: " + service.Corpus.Length);
+                    var service = new ComparisonService(sql, cloud);
+                    Console.WriteLine("PASS: global SQL catalogue verified against the shared index. Channels: " + service.Corpus.Length);
                     if (command == "verify") return 0;
                     if (command == "serve") { new DemoServer(service).Run(); return 0; }
                     if (command == "compare")

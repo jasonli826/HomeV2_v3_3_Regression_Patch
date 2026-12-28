@@ -1,7 +1,7 @@
 'use strict';
 const $ = id => document.getElementById(id);
 const filterLabels = { grade: 'Grade', subject: 'Subject', curriculum: 'Curriculum', series: 'Series', type: 'Resource type' };
-const engines = { A: ['Current SQL Search', 'ACTUAL TABLE SP'], B: ['Enhanced SQL Filters', 'ACTUAL PARAMETERIZED SQL'], C: ['Azure AI Search', 'ACTUAL AZURE REST'] };
+const engines = { A: ['Global SQL Search', 'LITERAL PHRASE SQL'], B: ['Enhanced SQL Filters', 'ACTUAL PARAMETERIZED SQL'], C: ['Azure AI Search', 'ACTUAL AZURE REST'] };
 let catalog = null;
 let lastReport = null;
 let busy = false;
@@ -188,13 +188,13 @@ async function compare(event) {
     validateReport(report, request);
     // Keep the count and dropdowns on the same verified SQL snapshot as the report.
     catalog = { CorpusCount: report.Result.CorpusCount, Filters: report.AvailableFilters };
-    $('corpus').textContent = `${catalog.CorpusCount} approved channels`;
+    $('corpus').textContent = `${catalog.CorpusCount} global channels`;
     renderFilters();
     for (const [key, value] of Object.entries(Filters)) $(`filter-${key}`).value = value;
     renderPanels(report);
     const plan = report.Result.Plan;
-    const interpreted = [...Object.entries(plan.Filters).map(([k, v]) => `${filterLabels[k]}: ${v}`), ...(plan.RequestedGrade ? [`Grade intent: ${plan.RequestedGrade}`] : []), ...(plan.CandidateCount != null ? [`Eligible B/C scope: ${plan.CandidateCount}`] : [])].join(' · ');
-    $('interpretation').textContent = `B/C shared interpretation: ${plan.Tokens.join(' + ') || '(no keyword tokens)'}${interpreted ? ' | ' + interpreted : ''}${plan.Note ? ' | ' + plan.Note : ''}`;
+    const interpreted = [...Object.entries(plan.Filters).map(([k, v]) => `${filterLabels[k]}: ${v}`), ...(plan.RequestedGrade ? [`Grade intent: ${plan.RequestedGrade}`] : []), ...(plan.CandidateCount != null ? [`Eligible channels: ${plan.CandidateCount}`] : [])].join(' · ');
+    $('interpretation').textContent = `Shared interpretation: ${plan.Tokens.join(' + ') || '(no keyword tokens)'}${interpreted ? ' | ' + interpreted : ''}${plan.Note ? ' | ' + plan.Note : ''}`;
     $('interpretation').textContent += channelSummary(report);
     $('interpretation').hidden = false;
     $('timing').textContent = `Total ${report.Result.TotalMilliseconds.toFixed(1)} ms · scope checks ${report.Result.ScopeCheckMilliseconds.toFixed(1)} ms`;
@@ -217,7 +217,7 @@ async function compare(event) {
     try {
       catalog = await api('/api/catalog');
       renderFilters();
-      $('corpus').textContent = `${catalog.CorpusCount} approved channels`;
+      $('corpus').textContent = `${catalog.CorpusCount} global channels`;
       status(error.message + ' Filters refreshed. Check your selection before retrying.', true);
     } catch {
       catalog = null;
@@ -260,7 +260,7 @@ function csvCell(value) {
 function exportCsv() {
   if (!lastReport) return;
   const r = lastReport.Result;
-  const lines = [['Engine', 'Query', 'Filters', 'Grade intent', 'Eligible B/C scope', 'Corpus count', 'Result count', 'Latency ms', 'Strategy', 'Error', 'Total ms', 'Scope check ms', 'Timestamp UTC']];
+  const lines = [['Engine', 'Query', 'Filters', 'Grade intent', 'Eligible channels', 'Corpus count', 'Result count', 'Latency ms', 'Strategy', 'Error', 'Total ms', 'Scope check ms', 'Timestamp UTC']];
   for (const o of r.Outcomes) lines.push([o.Engine, r.Request.Keyword, JSON.stringify(r.Request.Filters || {}), r.Plan.RequestedGrade, r.Plan.CandidateCount, r.CorpusCount, o.Hits?.length, o.Milliseconds, o.Strategy, o.Error, r.TotalMilliseconds, r.ScopeCheckMilliseconds, r.TimestampUtc]);
   download(lines.map(row => row.map(csvCell).join(',')).join('\r\n'), 'homev2-live-comparison.csv', 'text/csv;charset=utf-8');
 }
@@ -278,7 +278,7 @@ async function initialize() {
   try {
     catalog = await api('/api/catalog');
     $('mode').textContent = 'LIVE · SQL + AZURE';
-    $('corpus').textContent = `${catalog.CorpusCount} approved channels`;
+    $('corpus').textContent = `${catalog.CorpusCount} global channels`;
     renderFilters();
     $('searchBtn').disabled = false;
     status('Verified live scope. Enter a query or select an example, then click Compare search.');

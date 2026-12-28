@@ -17,7 +17,7 @@ namespace HomeV2.Search.Application
         public static string[] GradeNumbers(string value)
         {
             string label = (value ?? "").Trim();
-            if (Regex.IsMatch(label, @"^(?:k|kindergarten|grade k)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+            if (Regex.IsMatch(label, @"^(?:k|kindergarten|kindergarten 2|grade k)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
                 return new[] { "K" };
             var match = GradePattern.Match(label);
             if (!match.Success) return new string[0];
@@ -137,14 +137,8 @@ namespace HomeV2.Search.Application
             return GradeNumbers(value).Length > 0 || QualifiedGrades(value).Length > 0;
         }
 
-        public static bool MatchesGradeLabel(string value, string requested, bool usSchool = false)
+        public static bool MatchesGradeLabel(string value, string requested)
         {
-            // The US test catalog labels Grade KA and KB resources as Kindergarten 2.
-            if (requested == "K" &&
-                usSchool &&
-                String.Equals((value ?? "").Trim(), "Kindergarten 2", StringComparison.OrdinalIgnoreCase))
-                return true;
-
             return GradeNumbers(value).Contains(requested) || QualifiedGrades(value).Contains(requested);
         }
 
@@ -159,11 +153,11 @@ namespace HomeV2.Search.Application
 
         /// <summary>Preserve authoritative same-namespace grades. Explicit catalog Grade N titles may
         /// bridge distinct Secondary local-year labels or audience labels, without a global mapping.</summary>
-        public static bool MatchesGrade(Resource resource, string requested, bool usSchool = false)
+        public static bool MatchesGrade(Resource resource, string requested)
         {
             if (String.IsNullOrEmpty(requested)) return true;
             var grades = resource.Fields["grade"];
-            if (grades.Any(g => MatchesGradeLabel(g, requested, usSchool))) return true;
+            if (grades.Any(g => MatchesGradeLabel(g, requested))) return true;
             if (grades.Any(g => ConflictsWithGradeLabel(g, requested))) return false;
             bool qualified = requested.IndexOf(' ') >= 0;
             // Only audience/unclassified or explicitly recognized Secondary local labels
@@ -255,19 +249,19 @@ namespace HomeV2.Search.Application
         }
 
         /// <summary>Returns the same narrowed authorized ID scope for B and C; no fabricated hits.</summary>
-        public static string[] CandidateIds(IEnumerable<Resource> corpus, SearchPlan plan, bool usSchool = false)
+        public static string[] CandidateIds(IEnumerable<Resource> corpus, SearchPlan plan)
         {
             if (plan.Invalid) return new string[0];
-            return corpus.Where(r => Metadata.Matches(r, plan.Filters) && MatchesGrade(r, plan.RequestedGrade, usSchool) && MatchesLevel(r, plan.RequestedLevel) && MatchesSubject(r, plan) && MatchesBookTypes(r, plan))
+            return corpus.Where(r => Metadata.Matches(r, plan.Filters) && MatchesGrade(r, plan.RequestedGrade) && MatchesLevel(r, plan.RequestedLevel) && MatchesSubject(r, plan) && MatchesBookTypes(r, plan))
                 .Select(r => r.Id).Distinct(StringComparer.Ordinal).OrderBy(id => id, StringComparer.Ordinal).ToArray();
         }
 
         /// <summary>Explains zero-result searches using only the already authorized canonical corpus.
         /// Text counts approximate SQL token boundaries; they are not Azure analyzer results.</summary>
-        public static string ExplainNoHits(Resource[] corpus, SearchPlan plan, bool usSchool = false)
+        public static string ExplainNoHits(Resource[] corpus, SearchPlan plan)
         {
             var filtered = corpus.Where(r => Metadata.Matches(r, plan.Filters)).ToArray();
-            var graded = filtered.Where(r => MatchesGrade(r, plan.RequestedGrade, usSchool)).ToArray();
+            var graded = filtered.Where(r => MatchesGrade(r, plan.RequestedGrade)).ToArray();
             var leveled = graded.Where(r => MatchesLevel(r, plan.RequestedLevel)).ToArray();
             var scoped = leveled.Where(r => MatchesSubject(r, plan)).ToArray();
             var typed = scoped.Where(r => MatchesBookTypes(r, plan)).ToArray();
@@ -279,7 +273,7 @@ namespace HomeV2.Search.Application
                 r.Fields[f].Any(v => pattern.IsMatch(v.ToLowerInvariant())))).ToArray()).ToArray();
             string groups = String.Join("; ", native.Alternatives.Select((g, i) =>
                 "(" + String.Join(" OR ", g) + ")=" + matches.Count(m => m[i])));
-            return "Zero-hit diagnostic (authorized metadata, approximate text matching): filters=" + filtered.Length +
+            return "Zero-hit diagnostic (global metadata, approximate text matching): filters=" + filtered.Length +
                 ", grade=" + graded.Length + ", level=" + leveled.Length + ", subject=" + scoped.Length + ", book type=" + typed.Length + ", all text groups=" +
                 matches.Count(m => m.All(v => v)) + (groups.Length == 0 ? "" : "; " + groups);
         }

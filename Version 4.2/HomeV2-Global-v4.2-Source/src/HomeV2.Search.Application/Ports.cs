@@ -1,16 +1,14 @@
+using System.Collections.Generic;
 using System;
 using HomeV2.Search.Domain;
 
 namespace HomeV2.Search.Application
 {
-    /// <summary>SchoolDNA60 is authoritative for the approved test account's main-channel scope.</summary>
+    /// <summary>Global staging catalogue shared with Sync.</summary>
     public interface ISchoolLibrary
     {
-        /// <summary>Executes the unchanged Table stored procedure; empty keyword returns its entitlement scope.</summary>
-        string[] SearchCurrent(string keyword);
-
-        /// <summary>Extracts canonical metadata only for the supplied authorized channel identifiers.</summary>
-        Resource[] ReadMetadata(string[] allowedIds);
+        IEnumerable<Resource[]> ReadCatalogue(int pageSize);
+        string[] SearchPhrase(string[] candidates, string phrase);
 
         /// <summary>Executes the enhanced, parameterized SQL search on the same scope.</summary>
         EngineResult SearchEnhanced(string[] allowedIds, SearchPlan plan);

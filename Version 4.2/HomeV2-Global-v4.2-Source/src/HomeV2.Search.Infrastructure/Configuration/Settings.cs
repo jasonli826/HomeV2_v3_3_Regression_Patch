@@ -11,22 +11,12 @@ namespace HomeV2.Search.Infrastructure.Configuration
         public static string Map { get { return Index + "-synonyms"; } }
 
         public string SqlConnection { get; private set; }
-        public Guid SchoolId { get; private set; }
-        public Guid UserId { get; private set; }
         public string Token { get; private set; }
 
-        /// <summary>Validates the explicitly approved staging connection and test identity.</summary>
+        internal static Settings LoadCatalogue() { return Load(true, false); }
+
+        // Host and Sync use the same staging SQL configuration.
         public static Settings Load(bool needSql, bool needAzure)
-        {
-            return LoadCore(needSql, needAzure, false);
-        }
-
-        internal static Settings LoadCatalogue()
-        {
-            return LoadCore(true, false, true);
-        }
-
-        private static Settings LoadCore(bool needSql, bool needAzure, bool catalogue)
         {
             Console.WriteLine("POC target: GLOBAL | " + Index);
             var settings = new Settings();
@@ -45,10 +35,6 @@ namespace HomeV2.Search.Infrastructure.Configuration
                      !String.Equals(b.DataSource, "MYMCORPDB701.mceducation.azure,62020", StringComparison.OrdinalIgnoreCase)))
                     throw new InvalidOperationException("Certificate exception requires staging approval.");
                 settings.SqlConnection = b.ConnectionString;
-                if (catalogue) return settings;
-                settings.SchoolId = Guid.Parse(Required("POC_SCHOOL_ID"));
-                settings.UserId = Guid.Parse(Required("POC_USER_ID"));
-                if (settings.SchoolId == Guid.Empty || settings.UserId == Guid.Empty) throw new InvalidOperationException("Valid approved test GUIDs required.");
             }
             if (needAzure) settings.Token = Required("AZURE_SEARCH_TOKEN");
             return settings;

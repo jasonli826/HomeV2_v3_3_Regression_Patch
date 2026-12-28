@@ -76,12 +76,13 @@ class GlobalChecks
     {
         public Resource[] scope;
         public int reads, revokeAt;
-        public string[] SearchCurrent(string keyword)
+        public string lastPhrase;
+        public string[] SearchPhrase(string[] ids,string phrase) { lastPhrase=phrase; return ids; }
+        public IEnumerable<Resource[]> ReadCatalogue(int size)
         {
             if(++reads==revokeAt) scope=scope.Skip(1).ToArray();
-            return scope.Select(x=>x.Id).ToArray();
+            return scope.Select((r,i)=>new {r,i}).GroupBy(x=>x.i/size).Select(g=>g.Select(x=>x.r).ToArray());
         }
-        public Resource[] ReadMetadata(string[] ids) { return scope.Where(r=>ids.Contains(r.Id)).ToArray(); }
         public EngineResult SearchEnhanced(string[] ids,SearchPlan plan) { return new EngineResult{Hits=ids.Select(id=>new Hit{Id=id}).ToArray()}; }
     }
     static void Main()
@@ -97,10 +98,19 @@ class GlobalChecks
         {
             var config=con.LoadSql(false);
             var b=new System.Data.SqlClient.SqlConnectionStringBuilder(config.SqlConnection);
-            Check(config.UserId==Guid.Empty && config.SchoolId==Guid.Empty && b.Encrypt && !b.TrustServerCertificate && b.Password=="mock;password","ID-free encrypted configuration");
+            Check(b.Encrypt && !b.TrustServerCertificate && b.Password=="mock;password","ID-free encrypted configuration");
             Check(new System.Data.SqlClient.SqlConnectionStringBuilder(con.LoadSql(true).SqlConnection).TrustServerCertificate,"explicit staging certificate switch");
-            var reader=new HomeV2.Search.Infrastructure.Sql.SchoolLibrary(config);
-            Reject(()=>reader.SearchCurrent(""),"global reader cannot search as a user");
+            Environment.SetEnvironmentVariable("POC_APPROVED_STAGING_READ","YES");
+            Environment.SetEnvironmentVariable("POC_APPROVED_SQL_SERVER",b.DataSource);
+            Environment.SetEnvironmentVariable("POC_SQL_CONNECTION_STRING",config.SqlConnection);
+            Environment.SetEnvironmentVariable("AZURE_SEARCH_TOKEN","test");
+            var hostSettings=Settings.Load(true,true);
+            Check(hostSettings.Token=="test" && hostSettings.SqlConnection==config.SqlConnection,"ID-free host with SQL and Search");
+            Environment.SetEnvironmentVariable("POC_SCHOOL_ID","invalid-old-id");
+            Environment.SetEnvironmentVariable("POC_USER_ID","invalid-old-id");
+            Check(Settings.Load(true,true).Token=="test","stale identity ignored");
+            Environment.SetEnvironmentVariable("POC_SCHOOL_ID",null);
+            Environment.SetEnvironmentVariable("POC_USER_ID",null);
         }
         var options=new Options{Index=Settings.Index,PageSize=500,MaxChanges=250,MaxInitialDocuments=6000};
         Reject(()=>options.Validate("--initialize"),"creation off by default");
@@ -134,26 +144,40 @@ class GlobalChecks
         f.failure=400;
         Reject(()=>idx.Upload(new[]{Row(1)}),"permanent item failure");
         Reject(()=>new AzureIndex(f.Request,false).Upload(new[]{Row(1)}),"read only");
-        Check(SearchScope.MatchesGradeLabel("Kindergarten 2","K",true) && !SearchScope.MatchesGradeLabel("Kindergarten 2","K",false),"US kindergarten alias isolated");
+        Check(SearchScope.MatchesGradeLabel("Kindergarten 2","K") && !SearchScope.MatchesGradeLabel("Kindergarten 2","2"),"K alias independent of school");
+        Reject(()=>ComparisonService.ReadScope(new School{scope=new Resource[0]}),"empty catalogue");
+        Reject(()=>ComparisonService.ReadScope(new School{scope=new[]{Row(1),Row(1)}}),"duplicate catalogue");
         using(var cloud=new AzureSearchClient(f,"mock"))
         {
             cloud.Preflight();
-            var school=new School{scope=rows.Take(3608).ToArray()};
-            var sg=new ComparisonService(school,cloud);
-            Check(sg.Corpus.Length==3608,"SG authorized subset");
-            var usSql=new School{scope=rows.Skip(4000).Take(152).ToArray()};
-            var us=new ComparisonService(usSql,cloud,true);
-            Check(us.Corpus.Length==152 && !us.Corpus.Intersect(sg.Corpus).Any(),"US subset in same global index");
-            var response=us.Compare(new SearchRequest{Keyword="K"});
-            Check(response.Outcomes.All(x=>x.Error==null && x.Hits.Length==152),"US K returns authorized Kindergarten 2 rows across three simulated paths");
-            usSql.revokeAt=usSql.reads+6;
-            Reject(()=>us.Compare(new SearchRequest{Keyword="K"}),"permission change during final SQL check");
-            usSql.scope=rows.Skip(4000).Take(152).ToArray();
-            usSql.scope=usSql.scope.Skip(1).ToArray();
-            us.GetFilterOptions();
-            Check(us.Corpus.Length==151,"removed access refreshed");
-            usSql.revokeAt=usSql.reads+3;
-            Reject(()=>us.GetFilterOptions(),"revocation during request");
+            var mixed=new School{scope=rows};
+            var service=new ComparisonService(mixed,cloud);
+            Check(service.Corpus.Length==5501,"global host above former 5000 limit");
+            var grades=new[]{"Kindergarten 2","Primary 1","Grade 1","Grade 2","Grade 3","Grade 4","Grade 5","Secondary 1","Grade K","Grade 10"};
+            for(int j=0;j<grades.Length;j++) rows[j].Fields["grade"]=new[]{grades[j]};
+            idx.Upload(rows.Take(grades.Length).ToArray());
+            mixed.scope=rows.Take(3848).ToArray();
+            foreach(var test in new Dictionary<string,int>{{"K",3840},{"kindergarten",3840},{"Grade K",3840},{"Kindergarten 2",3840},{"1",2},{"grade 2",1},{"grade 3",1},{"4",1},{"grade 5",1},{"sec 1",1},{"pri 1",1},{"grade 10",1},{"grade 6",0}})
+            {
+                var response=service.Compare(new SearchRequest{Keyword=test.Key});
+                Check(response.CorpusCount==3848 && !response.Plan.Invalid && response.Outcomes.All(x=>x.Error==null && x.Hits.Length==test.Value)
+                    && mixed.lastPhrase=="","combined catalogue: "+test.Key);
+            }
+            var all=service.Compare(new SearchRequest{Keyword=""});
+            Check(all.Outcomes.All(o=>o.Error==null && o.Hits.Length==3848),"unfiltered comparison across all pages");
+            var filtered=service.Compare(new SearchRequest{Keyword="K",Filters=new Dictionary<string,string>{{"grade","Grade K"}}});
+            Check(filtered.Outcomes.All(x=>x.Hits.Length==1 && x.Hits[0].Id==rows[8].Id),"K with explicit filter");
+            mixed.scope=rows.Take(10).ToArray();
+            service.Compare(new SearchRequest{Keyword="My pals are here"});
+            Check(mixed.lastPhrase=="My pals are here","literal phrase kept intact");
+            service.Compare(new SearchRequest{Keyword="K My pals are here"});
+            Check(mixed.lastPhrase=="My pals are here","mixed grade and phrase");
+            mixed.revokeAt=mixed.reads+3;
+            Reject(()=>service.Compare(new SearchRequest{Keyword="K"}),"catalogue changed during search");
+            service.GetFilterOptions();
+            Check(service.Corpus.Length==9,"removed catalogue row hidden");
+            mixed.revokeAt=mixed.reads+2;
+            Reject(()=>service.GetFilterOptions(),"catalogue changed during filter refresh");
             f.leak=true;
             Reject(()=>cloud.Verify(rows.Take(2).ToArray()),"out of scope Azure ID");
             f.leak=false;

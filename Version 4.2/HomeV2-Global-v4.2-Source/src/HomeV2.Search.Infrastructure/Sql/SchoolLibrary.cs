@@ -12,7 +12,7 @@ using Newtonsoft.Json;
 
 namespace HomeV2.Search.Infrastructure.Sql
 {
-    /// <summary>Read-only adapter for the attached SchoolDNA60 Table SP and existing metadata tables.</summary>
+    /// <summary>Read-only adapter for the global SchoolDNA60 catalogue and metadata tables.</summary>
     public sealed class SchoolLibrary : ISchoolLibrary
     {
         private readonly Settings settings;
@@ -39,23 +39,6 @@ namespace HomeV2.Search.Infrastructure.Sql
                 return connection;
             }
             catch { connection.Dispose(); throw; }
-        }
-
-        // Validate the test pairing against SQL. Template 210 uses the local Kindergarten 2 label.
-        public bool UsesKindergartenAlias()
-        {
-            using (var db = Open())
-            using (var cmd = db.CreateCommand())
-            {
-                cmd.CommandText = @"SELECT s.template_id FROM dbo.mshare_school s
-                    JOIN dbo.mshare_user u ON u.sch_id=s.sch_id
-                    WHERE s.sch_id=@school AND u.user_id=@user";
-                cmd.Parameters.Add("@school",SqlDbType.UniqueIdentifier).Value=settings.SchoolId;
-                cmd.Parameters.Add("@user",SqlDbType.UniqueIdentifier).Value=settings.UserId;
-                object value=cmd.ExecuteScalar();
-                if (value == null || value == DBNull.Value) throw new InvalidOperationException("Invalid school and user pairing.");
-                return Convert.ToInt32(value,CultureInfo.InvariantCulture)==210;
-            }
         }
 
         // Keyset order must use SQL uniqueidentifier comparison, not lexical GUID order.
@@ -97,30 +80,34 @@ namespace HomeV2.Search.Infrastructure.Sql
             }
         }
 
-        /// <summary>Calls the existing search procedure using its actual JSON input contract.</summary>
-        public string[] SearchCurrent(string keyword)
+        // Engine A is a literal phrase baseline over the verified catalogue.
+        // The production Table procedure requires an identity, so it stays separate.
+        public string[] SearchPhrase(string[] candidates, string phrase)
         {
-            if (settings.SchoolId == Guid.Empty || settings.UserId == Guid.Empty)
-                throw new InvalidOperationException("An authorized test identity is required for user search.");
-            using (var connection = Open())
-            using (var command = connection.CreateCommand())
+            if (candidates.Length == 0) return new string[0];
+            if (candidates.Length > ComparisonService.MaximumResources ||
+                candidates.Any(id => !Guid.TryParseExact(id, "D", out _)))
+                throw new InvalidOperationException("Invalid catalogue IDs.");
+            using (var db = Open())
+            using (var cmd = db.CreateCommand())
             {
-                command.CommandType = CommandType.StoredProcedure;
-                command.CommandText = "dbo.s_src_get_my_newchannellist_all_Table";
-                command.CommandTimeout = 30;
-                command.Parameters.Add("@inJSON", SqlDbType.NVarChar, -1).Value = JsonConvert.SerializeObject(new
-                {
-                    userinfo = new { sch_id = settings.SchoolId.ToString("D"), user_id = settings.UserId.ToString("D") },
-                    keyword = keyword ?? ""
-                });
-                using (var reader = command.ExecuteReader())
-                {
-                    int column = reader.GetOrdinal("channel_id");
-                    var result = new List<string>();
-                    while (reader.Read()) result.Add(Guid.Parse(Convert.ToString(reader.GetValue(column), CultureInfo.InvariantCulture)).ToString("D"));
-                    // The existing SP can emit multiple rows for a channel with several subjects.
-                    return result.Distinct(StringComparer.Ordinal).ToArray();
-                }
+                cmd.CommandTimeout = 120;
+                cmd.CommandText = @"
+SELECT ch.idno
+FROM OPENJSON(@ids) WITH (idno uniqueidentifier '$') AS permitted
+JOIN dbo.t_resource_channel AS ch ON ch.idno = permitted.idno
+JOIN dbo.dmr_resource AS r ON r.idno = ch.idno
+WHERE ch.lms_channel_id = 6
+  AND EXISTS (SELECT 1 FROM dbo.dmr_resource_subject AS rs WHERE rs.idno = ch.idno)
+  AND (@phrase = N'' OR CHARINDEX(@phrase, r.title) > 0
+       OR CHARINDEX(@phrase, ch.home_title) > 0 OR CHARINDEX(@phrase, ch.orderno) > 0)
+ORDER BY r.title, ch.idno;";
+                cmd.Parameters.Add("@ids", SqlDbType.NVarChar, -1).Value = JsonConvert.SerializeObject(candidates);
+                cmd.Parameters.Add("@phrase", SqlDbType.NVarChar, -1).Value = phrase ?? "";
+                var ids = new List<string>();
+                using (var rows = cmd.ExecuteReader())
+                    while (rows.Read()) ids.Add(rows.GetGuid(0).ToString("D"));
+                return ids.ToArray();
             }
         }
 

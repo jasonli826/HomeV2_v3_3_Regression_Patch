@@ -127,7 +127,7 @@ namespace HomeV2.Search.Infrastructure.Azure
                 (uri, page) => Send(HttpMethod.Post, SearchPath, page, continuation: uri), progress);
         }
 
-        // Never compare a teacher's library with unrelated catalogue rows.
+        // Verify every SQL page and always restrict search to current SQL IDs.
         public void Verify(Resource[] expected)
         {
             if (expected == null || expected.Length == 0 || expected.Length > ComparisonService.MaximumResources)
@@ -144,7 +144,7 @@ namespace HomeV2.Search.Infrastructure.Azure
                 var actual = rows.Select(r=>new Resource { Id=(string)r["id"],
                     Fields=Metadata.Fields.ToDictionary(f=>f,f=>((JArray)r[f]).Values<string>().ToArray()) });
                 if (!Metadata.Equal(sql,actual))
-                    throw new InvalidOperationException("Authorized documents missing or outdated. Run global sync and retry.");
+                    throw new InvalidOperationException("Global documents missing or outdated. Run global sync and retry.");
             }
         }
 

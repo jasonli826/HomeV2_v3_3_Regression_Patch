@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Text;
@@ -42,7 +43,7 @@ namespace HomeV2.Search.Host
         private void Handle(HttpListenerContext ctx)
         {
             var request = ctx.Request;
-            if (!request.IsLocal || !String.Equals(request.Headers["Host"], "localhost:8765", StringComparison.OrdinalIgnoreCase))
+            if (!request.IsLocal || request.Headers["Forwarded"] != null || request.Headers["X-Forwarded-For"] != null || !String.Equals(request.Headers["Host"], "localhost:8765", StringComparison.OrdinalIgnoreCase))
             { WriteJson(ctx, 403, new { Error = "Localhost only." }); return; }
             string path = request.Url.AbsolutePath;
             if (request.HttpMethod == "GET")
@@ -62,7 +63,7 @@ namespace HomeV2.Search.Host
                 SearchRequest search;
                 using (var reader = new StreamReader(request.InputStream, Encoding.UTF8)) search = JsonConvert.DeserializeObject<SearchRequest>(reader.ReadToEnd(), new JsonSerializerSettings { MaxDepth = 12 });
                 var result = service.Compare(search);
-                var hits = result.Outcomes.Where(o => o.Hits != null).SelectMany(o => o.Hits).Select(h => h.Id).Distinct().ToArray();
+                var hits = new HashSet<string>(result.Outcomes.Where(o => o.Hits != null).SelectMany(o => o.Hits).Select(h => h.Id), StringComparer.Ordinal);
                 WriteJson(ctx, 200, new { Result = result,
                     AvailableFilters = Metadata.FilterFields.ToDictionary(f => f, f => Metadata.Values(service.Corpus, f)),
                     Resources = service.Corpus.Where(r => hits.Contains(r.Id)).ToArray() });

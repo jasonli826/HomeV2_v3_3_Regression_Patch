@@ -1,22 +1,24 @@
 <#
 .SYNOPSIS
     Preview, load or synchronize the HomeV2 Global v4.2 catalogue,
-    verify an approved user's library or start the comparison website.
+    verify the whole catalogue or start the comparison website.
 
 .DESCRIPTION
     Run from the folder containing Start-HomeV2-POC.ps1.
     The global catalogue uses one index, homev2-library-compare-poc-global-v4.
     The Sync console pushes SQL metadata directly to Azure AI Search.
     Catalogue operations need no region, school ID or user ID.
-    Host checks and web searches still use SQL permissions for one test user.
+    Host checks and web searches use the same global catalogue as Sync.
 
     QUICK START FOR STAGING
     1. Open Windows PowerShell and change to the deployment directory.
        Set-Location 'D:\Application\HomeV2POC_Global'
     2. Check the deployed configuration without displaying credentials.
        Get-Content .\Sync\sync.json -Raw | ConvertFrom-Json | Select-Object Authentication,Index,AllowCreate,AllowUpload
-    3. For manual Environment mode or the web host, sign in if needed.
-       Connect-AzAccount -Subscription 'MCE AzureSub01'
+    3. On the staging VM use its approved system identity for Key Vault.
+       If already in the working session, keep it. In a fresh session:
+       Connect-AzAccount -Identity -Subscription 'MCE AzureSub01' -Scope Process
+       For Search, keep the authorized CLI session or sign in if needed.
        az login
        az account set --subscription "MCE AzureSub01"
     4. Start with a read-only preview. Review the index and document counts.
@@ -50,14 +52,6 @@
     global index. Requires ApproveMetadataUpload and AllowUpload set to true.
     Exits after synchronization.
 
-.PARAMETER SchoolId
-    Approved school GUID for host checks and web searches. Defaults to
-    POC_SCHOOL_ID or prompts when missing. Supply both IDs together.
-
-.PARAMETER UserId
-    Approved user GUID for the selected school. Defaults to POC_USER_ID
-    or prompts when missing. The host validates the pair against SQL.
-
 .PARAMETER InitializeIndex
     Create missing global Search resources. Requires AllowCreate set to true.
     Used alone, creates the schema and synonym map and exits without loading
@@ -70,7 +64,7 @@
 
 .PARAMETER FastStart
     Skip standalone SQL inspection and verification. The host still checks
-    authorized documents when serving. Use only for web startup.
+    global documents when serving. Use only for web startup.
 
 .PARAMETER AllowUntrustedCertificate
     Use only for an approved staging SQL certificate exception. SQL traffic
@@ -84,12 +78,12 @@
     Check sync.json in the Sync build output. Omit for deployed binaries.
 
 .PARAMETER CheckOnly
-    Inspect the selected user's SQL metadata and run Azure preflight.
+    Inspect global SQL metadata and run Azure preflight.
     Exit without comparing documents or starting the website.
 
 .PARAMETER VerifyOnly
-    Check the selected user's authorized SQL documents against Azure.
-    Exit without starting the website. This checks one user's access scope.
+    Check all global SQL documents against Azure.
+    Exit without starting the website.
 
 .PARAMETER NoServe
     Use with InitializeIndex and ApproveMetadataUpload to finish the first
@@ -121,7 +115,7 @@
     .\Start-HomeV2-POC.ps1 -InitializeIndex -ApproveMetadataUpload
 
     Load the approved catalogue, then verify and start the website
-    using an approved school and user.
+    with the full global catalogue.
 
 .EXAMPLE
     .\Start-HomeV2-POC.ps1 -Sync -ApproveMetadataUpload
@@ -136,23 +130,18 @@
 .EXAMPLE
     .\Start-HomeV2-POC.ps1 -CheckOnly
 
-    Check SQL and Azure connectivity for the test account.
+    Check SQL and Azure connectivity for the global catalogue.
 
 .EXAMPLE
     .\Start-HomeV2-POC.ps1 -VerifyOnly
 
-    Verify the test account's authorized documents without serving.
+    Verify all global documents without serving.
 
 .EXAMPLE
     .\Start-HomeV2-POC.ps1
 
     Run normal verification and start the deployed website.
-    Enter the approved school and user GUIDs when prompted.
-
-.EXAMPLE
-    .\Start-HomeV2-POC.ps1 -SchoolId $env:POC_SCHOOL_ID -UserId $env:POC_USER_ID
-
-    Start with both approved GUIDs already set in the current shell.
+    The host uses the entire global catalogue. Keep it on localhost.
 
 .EXAMPLE
     .\Start-HomeV2-POC.ps1 -FastStart
@@ -184,9 +173,9 @@
     Deploy this script beside HomeV2.Search.Host.exe with Web and Sync
     subfolders. Sync contains HomeV2.Search.Sync.exe and sync.json.
 
-    Authentication in sync.json defaults to ManagedIdentity for the VM.
-    Set Authentication to Environment for interactive Sync with Azure
-    PowerShell and Azure CLI. Both the Environment path and the web host
+    This package uses Environment in sync.json for manual deployment.
+    Interactive Sync and the web host use Azure
+    PowerShell and Azure CLI. Both
     need Az.Accounts, Az.KeyVault supporting -AsPlainText, Azure CLI 2.54.0
     or later, and matching subscription and tenant contexts. The PowerShell
     account needs permission to read the SQL secrets in kv-serveraccess.
@@ -194,7 +183,7 @@
     catalogue operations that need SQL. Schema-only setup skips SQL.
 
     Open http://localhost:8765/ after startup succeeds. Keep PowerShell
-    open and press Ctrl+C to stop before switching test accounts.
+    open and press Ctrl+C to stop.
 
     Display the examples or full instructions from PowerShell.
     Get-Help .\Start-HomeV2-POC.ps1 -Examples
@@ -207,8 +196,6 @@
 param(
     [switch]$DryRun,
     [switch]$Sync,
-    [string]$SchoolId = $env:POC_SCHOOL_ID,
-    [string]$UserId = $env:POC_USER_ID,
     [switch]$InitializeIndex,
     [switch]$ApproveMetadataUpload,
     [switch]$FastStart,
@@ -252,13 +239,6 @@ function Clear-PocEnvironment {
         'POC_AZURE_SUBSCRIPTION_ID','POC_AZURE_SEARCH_TOKEN_EXPIRES_ON','POC_SCHOOL_ID','POC_USER_ID','POC_SEARCH_REGION') {
         Remove-Item "Env:$key" -ErrorAction SilentlyContinue
     }
-}
-
-function Get-ApprovedGuid([string]$Name,[string]$Value) {
-    if ([string]::IsNullOrWhiteSpace($Value)) { $Value = Read-Host "Enter approved POC $Name" }
-    $id = [Guid]::Empty
-    if (-not [Guid]::TryParse($Value,[ref]$id) -or $id -eq [Guid]::Empty) { throw "Invalid $Name." }
-    return $id.ToString('D')
 }
 
 function Invoke-PocCommand {
@@ -364,7 +344,7 @@ function Invoke-PocVerificationAttempt {
 }
 
 function Invoke-PocMetadataVerification([switch]$AllowIndexingDelay) {
-    $mismatch = 'FAILED: Authorized documents missing or outdated. Run global sync and retry.'
+    $mismatch = 'FAILED: Global documents missing or outdated. Run global sync and retry.'
     $attempts = 1
     if ($AllowIndexingDelay) { $attempts = $verificationMaxAttempts }
     for ($attempt=1; $attempt -le $attempts; $attempt++) {
@@ -372,7 +352,7 @@ function Invoke-PocMetadataVerification([switch]$AllowIndexingDelay) {
         $result = Invoke-PocVerificationAttempt
         if ($result.ExitCode -eq 0) {
             if ($result.ErrorText) { Write-Warning $result.ErrorText }
-            Write-Host 'PASS: Authorized SQL documents match Azure.' -ForegroundColor Green
+            Write-Host 'PASS: Global SQL documents match Azure.' -ForegroundColor Green
             return
         }
         if ($result.ErrorText -cne $mismatch) {
@@ -485,9 +465,6 @@ try {
     if ($FastStart -and ($CheckOnly -or $VerifyOnly)) { throw 'FastStart is for normal startup only.' }
     if ($NoServe -and !$ApproveMetadataUpload) { throw 'NoServe requires InitializeIndex and ApproveMetadataUpload.' }
 
-    $explicitSchool = $PSBoundParameters.ContainsKey('SchoolId')
-    $explicitTeacher = $PSBoundParameters.ContainsKey('UserId')
-    if ($explicitSchool -ne $explicitTeacher) { throw 'Provide both SchoolId and UserId together or omit both.' }
     Write-Host "Expected $expectedTarget" -ForegroundColor Cyan
 
     $applicationDirectory = $PSScriptRoot
@@ -504,16 +481,11 @@ try {
     $azureCliPath = (Get-Command az -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
     if (!$azureCliPath) { throw 'Azure CLI executable unavailable.' }
     $approved = Get-ApprovedAzureContext
-    $schoolGuid = Get-ApprovedGuid 'School ID' $SchoolId
-    $userGuid = Get-ApprovedGuid 'User ID' $UserId
-    Write-Host "Using the selected test account."
-
+    Write-Host "Global catalogue mode. No school, user or region required."
     $connectionString = Get-CheckedSqlSettings -Context $approved.Profile -TrustException $AllowUntrustedCertificate.IsPresent
     if ($AllowUntrustedCertificate) { $env:POC_ALLOW_UNTRUSTED_CERTIFICATE = 'YES' }
     $env:POC_APPROVED_SQL_SERVER = $sqlServer
     $env:POC_APPROVED_STAGING_READ = 'YES'
-    $env:POC_SCHOOL_ID = $schoolGuid
-    $env:POC_USER_ID = $userGuid
     if (!$FastStart) {
         try {
             $env:POC_SQL_CONNECTION_STRING = $connectionString

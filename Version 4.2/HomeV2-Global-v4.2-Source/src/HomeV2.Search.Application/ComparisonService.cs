@@ -9,34 +9,30 @@ namespace HomeV2.Search.Application
     /// <summary>Orchestrates three real engines and rejects results if the approved scope changes.</summary>
     public sealed class ComparisonService
     {
-        public const int MaximumResources = 5000;
+        public const int MaximumResources = 100000;
         private readonly ISchoolLibrary sql;
         private readonly ICloudSearch cloud;
         private Resource[] corpus;
-        private readonly bool usSchool;
         private int sequence;
 
         /// <summary>Captures and verifies a bounded live corpus before accepting requests.</summary>
-        public ComparisonService(ISchoolLibrary sql, ICloudSearch cloud, bool usSchool = false)
+        public ComparisonService(ISchoolLibrary sql, ICloudSearch cloud)
         {
             this.sql = sql ?? throw new ArgumentNullException(nameof(sql));
             this.cloud = cloud ?? throw new ArgumentNullException(nameof(cloud));
-            this.usSchool = usSchool;
             Refresh();
         }
 
-        /// <summary>Reads the approved account's scope and rejects missing, excessive or inconsistent metadata.</summary>
+        // Use the same keyset paging, channel eligibility and metadata as Sync.
         public static Resource[] ReadScope(ISchoolLibrary sql)
         {
-            var ids = sql.SearchCurrent("").Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal).ToArray();
-            if (ids.Length == 0 || ids.Length > MaximumResources)
-                throw new InvalidOperationException("Approved scope contains " + ids.Length + " main channels; expected 1–" + MaximumResources + ".");
-            var resources = sql.ReadMetadata(ids);
-            if (!resources.Select(r => r.Id).OrderBy(x => x, StringComparer.Ordinal).SequenceEqual(ids, StringComparer.Ordinal))
-                throw new InvalidOperationException("Metadata does not cover the exact approved channel scope.");
-            if (!sql.SearchCurrent("").Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal).SequenceEqual(ids, StringComparer.Ordinal))
-                throw new InvalidOperationException("Entitlement changed while reading the corpus. No results returned.");
-            return resources;
+            var data = sql.ReadCatalogue(500).SelectMany(page => page).Take(MaximumResources + 1).ToArray();
+            if (data.Length == 0 || data.Length > MaximumResources)
+                throw new InvalidOperationException("Global catalogue must contain 1 to " + MaximumResources + " channels.");
+            if (data.Any(r => r == null || !Guid.TryParseExact(r.Id, "D", out var id) || id == Guid.Empty)
+                || data.Select(r => r.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count() != data.Length)
+                throw new InvalidOperationException("Invalid or duplicate global catalogue ID.");
+            return data;
         }
 
         /// <summary>Returns the verified metadata for rendering and exact filter options.</summary>
@@ -55,7 +51,7 @@ namespace HomeV2.Search.Application
             var next = ReadScope(sql);
             cloud.Verify(next);
             if (!Metadata.Equal(next,ReadScope(sql)))
-                throw new InvalidOperationException("Access or metadata changed during validation. Retry.");
+                throw new InvalidOperationException("Catalogue or metadata changed during validation. Retry.");
             corpus = next;
         }
 
@@ -74,22 +70,30 @@ namespace HomeV2.Search.Application
             Refresh();
             scopeTimer.Stop();
             var plan = QueryParser.Parse(request, corpus);
-            var candidates = SearchScope.CandidateIds(corpus, plan, usSchool);
+            var candidates = SearchScope.CandidateIds(corpus, plan);
             plan.CandidateCount = candidates.Length;
             // Native adapters receive only terms that have not already been checked.
             var native = SearchScope.NativePlan(plan);
             if (native.Tokens.Length != plan.Tokens.Length)
-                plan.Note = ((plan.Note ?? "") + " Book type or volume checked in authorized metadata. Remaining text terms: " +
+                plan.Note = ((plan.Note ?? "") + " Book type or volume checked in global metadata. Remaining text terms: " +
                     (native.Tokens.Length == 0 ? "none (ID filter only)" : String.Join(", ", native.Tokens))).Trim();
-            var explicitFilters = (request.Filters ?? new Dictionary<string, string>()).Where(f => !String.IsNullOrEmpty(f.Value))
-                .ToDictionary(f => f.Key, f => f.Value, StringComparer.Ordinal);
+            // For grade/level-only queries the candidates already carry the grade constraint.
+            var phrase = (request.Keyword ?? "").Trim();
+            if (plan.Tokens.Length == 0) phrase = "";
+            else if (plan.RequestedGrade != null || plan.RequestedLevel != null)
+            {
+                // Keep the literal wording, excluding grade and level terms already applied.
+                phrase = System.Text.RegularExpressions.Regex.Replace(phrase,
+                    @"(?i)\b(?:(?:grade\s+)?(?:kindergarten(?:\s+2)?|k|[1-9]|1[0-3])|(?:primary|pri|secondary|sec)(?:[1-9]|1[0-3])?)\b", " ");
+                phrase = System.Text.RegularExpressions.Regex.Replace(phrase, @"\s+", " ").Trim();
+            }
             var engines = new[] { "A", "B", "C" };
             int start = sequence++ % engines.Length;
             var outcomes = engines.Skip(start).Concat(engines.Take(start))
-                .Select(e => Run(e, request, native, explicitFilters, candidates)).OrderBy(x => x.Engine).ToArray();
+                .Select(e => Run(e, phrase, native, candidates)).OrderBy(x => x.Engine).ToArray();
             // Explain empty enhanced results without extra SQL/Azure requests or relaxing the scope.
             if (!plan.Invalid && outcomes.Any(o => o.Engine != "A" && o.Error == null && o.Hits != null && o.Hits.Length == 0))
-                plan.Note = String.Join(" | ", new[] { plan.Note, SearchScope.ExplainNoHits(corpus, plan, usSchool) }.Where(n => !String.IsNullOrEmpty(n)));
+                plan.Note = String.Join(" | ", new[] { plan.Note, SearchScope.ExplainNoHits(corpus, plan) }.Where(n => !String.IsNullOrEmpty(n)));
             scopeTimer.Start();
             cloud.Verify(corpus);
             CheckScope(); // Re-read SQL before releasing IDs or metadata, even after an engine error.
@@ -101,7 +105,7 @@ namespace HomeV2.Search.Application
         }
 
         /// <summary>Times one native search, validates its IDs, and exposes failures without simulation.</summary>
-        private Outcome Run(string engine, SearchRequest request, SearchPlan plan, Dictionary<string, string> explicitFilters, string[] candidates)
+        private Outcome Run(string engine, string phrase, SearchPlan plan, string[] candidates)
         {
             var output = new Outcome { Engine = engine };
             try
@@ -112,7 +116,7 @@ namespace HomeV2.Search.Application
                     output.Hits = new Hit[0];
                     return output;
                 }
-                if (engine != "A" && candidates.Length == 0)
+                if (candidates.Length == 0)
                 {
                     output.Strategy = "No eligible channels for shared constraints; no keyword query issued";
                     output.Hits = new Hit[0];
@@ -122,16 +126,15 @@ namespace HomeV2.Search.Application
                 EngineResult result;
                 if (engine == "A")
                 {
-                    var ids = sql.SearchCurrent((request.Keyword ?? "").Trim());
-                    ValidateIds(ids, new Dictionary<string, string>());
-                    result = new EngineResult { Strategy = "Existing Table SP + explicit filter post-processing",
-                        Hits = ids.Where(id => Metadata.Matches(corpus.First(r => r.Id == id), explicitFilters))
-                            .Select(id => new Hit { Id = id }).ToArray() };
+                    var ids = sql.SearchPhrase(candidates, phrase);
+                    result = new EngineResult { Strategy = "Global SQL: literal phrase on title, home title or order number with shared filters",
+                        Hits = ids.Select(id => new Hit { Id = id }).ToArray() };
                 }
                 else result = engine == "B" ? sql.SearchEnhanced(candidates, plan) : cloud.Search(candidates, plan);
                 watch.Stop();
-                ValidateIds(result.Hits.Select(h => h.Id).ToArray(), engine == "A" ? explicitFilters : plan.Filters);
-                if (engine != "A" && result.Hits.Any(h => !candidates.Contains(h.Id, StringComparer.Ordinal)))
+                ValidateIds(result.Hits.Select(h => h.Id).ToArray(), plan.Filters);
+                var eligible = new HashSet<string>(candidates, StringComparer.Ordinal);
+                if (result.Hits.Any(h => !eligible.Contains(h.Id)))
                     throw new InvalidOperationException("Engine returned an ID outside the shared search constraints; results suppressed.");
                 output.Hits = result.Hits;
                 output.Strategy = result.Strategy;

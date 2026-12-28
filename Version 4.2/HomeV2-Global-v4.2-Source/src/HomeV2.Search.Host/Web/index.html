@@ -8,7 +8,7 @@
   <script defer src="/app.js"></script>
 </head>
 <body>
-  <header><div class="wrap mast"><div><p class="eyebrow">MCEDUHUB · TECHNICAL EVALUATION</p><h1>HomeV2 Library Search Lab</h1><p>Compare the same approved SchoolDNA60 library scope across three actual search engines.</p></div><div class="mode" id="mode">Connecting…</div></div></header>
+  <header><div class="wrap mast"><div><p class="eyebrow">MCEDUHUB · TECHNICAL EVALUATION</p><h1>HomeV2 Global Library Search Lab</h1><p>Compare SQL and Azure AI Search across the combined Singapore and US catalogue.</p></div><div class="mode" id="mode">Connecting…</div></div></header>
   <main class="wrap">
     <section class="controls" aria-labelledby="query-title">
       <div class="section-head"><div><p class="eyebrow">01 / QUERY</p><h2 id="query-title">One search. Three approaches.</h2></div><span id="corpus" class="muted"></span></div>
@@ -17,11 +17,11 @@
         <div id="filters" class="filters"></div>
         <div class="actions"><button type="button" class="secondary" id="resetBtn">Clear filters</button><button type="button" class="secondary" id="exportBtn" disabled>Export JSON</button><button type="button" class="secondary" id="csvBtn" disabled>Export CSV</button></div>
       </form>
-      <div class="examples"><span>Try:</span><button type="button" data-query="maths grade 7">Multi-keyword</button><button type="button" data-query="7 maths">Word order</button><button type="button" data-query="sec maths tb 7">Abbreviations</button><button type="button" data-query="science 6">Correct spelling</button><button type="button" data-query="scince 6">Typo</button><button type="button" data-query="sceince 6">Transposition</button><button type="button" data-query="maths 4e">Edition</button></div>
+      <div class="examples"><span>Try:</span><button type="button" data-query="K">Kindergarten</button><button type="button" data-query="grade 1">Grade 1</button><button type="button" data-query="maths grade 7">Multi-keyword</button><button type="button" data-query="7 maths">Word order</button><button type="button" data-query="sec maths tb 7">Abbreviations</button><button type="button" data-query="science 6">Correct spelling</button><button type="button" data-query="scince 6">Typo</button><button type="button" data-query="sceince 6">Transposition</button><button type="button" data-query="maths 4e">Edition</button></div>
       <p id="status" role="status" aria-live="polite">Checking live connection…</p>
     </section>
     <section aria-labelledby="result-title"><div class="section-head"><div><p class="eyebrow">02 / RESULTS</p><h2 id="result-title">Side-by-side comparison</h2></div><span id="timing" class="muted"></span></div><div id="interpretation" class="interpretation" hidden></div><div id="panels" class="panels"></div></section>
-    <aside class="note"><strong>Evaluation boundaries</strong><p>A calls the existing Table stored procedure. B uses actual parameterized SQL. C uses actual Azure REST search. A's explicit filters are applied after the SP. B/C share keyword interpretation. Scope checks are timed separately. The selected staging account and its metadata are a limited POC corpus, not production-wide performance evidence.</p></aside>
+    <aside class="note"><strong>Evaluation boundaries</strong><p>All three searches use the same global catalogue and structured filters. A matches a literal phrase in titles or order numbers. B uses SQL keyword groups. C uses Azure AI Search. Catalogue checks are timed separately. For internal evaluation only.</p></aside>
   </main>
 </body>
 </html>
